@@ -1,0 +1,7 @@
+{
+  "name": "void-case-cs2",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "VOID//CASE \u2014 CS2 Case Opening Simulator, Upgrader & Live Vercel Leaderboard"
+}
