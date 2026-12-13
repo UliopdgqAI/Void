@@ -14,13 +14,14 @@ const ZSET_KEY = 'voidcase:wealth:zset:v6';
 const HASH_KEY = 'voidcase:profiles:hash:v6';
 const DROPS_KEY = 'voidcase:livedrops:list:v6';
 const CHAT_KEY = 'voidcase:chat:list:v1';
+const CHAT_TYPING_KEY = 'voidcase:chat:typing:v1';
 const RL_CHAT_PREFIX = 'voidcase:rl:chat:';
 const RL_CHAT_COOLDOWN = 'voidcase:rl:chatcd:';
 const TOKENS_HASH_KEY = 'voidcase:acctokens:hash:v2';
 const RL_LB_PREFIX = 'voidcase:rl:lb:';
 const RL_DROP_PREFIX = 'voidcase:rl:drop:';
-const MAX_SINGLE_SKIN_PRICE = 3500000;
-const MAX_BALANCE = 250000000;
+const MAX_SINGLE_SKIN_PRICE = 25000000;
+const MAX_BALANCE = 1000000000;
 const BAN_IP_PREFIX = 'voidcase:ban:v4:ip:';
 const STRIKE_IP_PREFIX = 'voidcase:strikes:v4:ip:';
 const RL_IP10_PREFIX = 'voidcase:rl:ip10:';
@@ -224,7 +225,15 @@ export default async function handler(req, res) {
           }
         }
         messages.reverse();
-        return res.status(200).json({ configured: true, messages });
+        let typing = null;
+        try {
+          const tRaw = await redisCmd(['GET', CHAT_TYPING_KEY]);
+          if (tRaw) {
+            const tp = JSON.parse(tRaw);
+            if (tp && tp.nickname && (Date.now() - (Number(tp.ts) || 0)) < 7000) typing = tp;
+          }
+        } catch {}
+        return res.status(200).json({ configured: true, messages, typing });
       }
 
       if (req.method === 'POST') {
@@ -233,6 +242,12 @@ export default async function handler(req, res) {
         const reqToken = cleanStr(body.authToken || req.headers['x-auth-token'], 80);
         if (!playerId || playerId.length < 4 || !(await verifyPlayerToken(playerId, reqToken))) {
           return res.status(403).json({ configured: true, error: 'Ошибка авторизации в чате' });
+        }
+
+        if (body.action === 'typing') {
+          const nick = cleanStr(body.nickname, 22) || 'Player';
+          await redisCmd(['SET', CHAT_TYPING_KEY, JSON.stringify({ playerId, nickname: nick, ts: Date.now() }), 'EX', '6']);
+          return res.status(200).json({ configured: true, ok: true });
         }
 
         const rawText = String(body.text || '').replace(/[\r\n]+/g, ' ').replace(/[<>]/g, '').trim().slice(0, 220);
@@ -423,8 +438,8 @@ export default async function handler(req, res) {
       const opened = Math.max(0, Math.min(1000000, Math.floor(Number(body.opened) || 0)));
       const upgradesTotal = Math.max(0, Math.min(1000000, Math.floor(Number(body.upgradesTotal) || 0)));
       const upgradesWon = Math.max(0, Math.min(1000000, Math.floor(Number(body.upgradesWon) || 0)));
-      const spent = Math.max(0, Math.min(5000000000, Math.round(Number(body.spent) || 0)));
-      const won = Math.max(0, Math.min(5000000000, Math.round(Number(body.won) || 0)));
+      const spent = Math.max(0, Math.min(50000000000, Math.round(Number(body.spent) || 0)));
+      const won = Math.max(0, Math.min(50000000000, Math.round(Number(body.won) || 0)));
       const joinedAt = Number(body.joinedAt) || Date.now();
       const avatar = safeAvatar(body.avatar);
 
@@ -481,7 +496,7 @@ export default async function handler(req, res) {
           if (openedDelta === 0 && upgDelta === 0 && wealthDelta > 350000) {
             return res.status(403).json({ configured: true, cheatDetected: true, error: 'Античит: накрутка баланса заблокирована' });
           }
-          const maxGain = 250000 + Math.max(1, openedDelta) * 2800000 + upgDelta * 3000000;
+          const maxGain = 250000 + Math.max(1, openedDelta) * 15000000 + upgDelta * 15000000;
           if (wealthDelta > maxGain) {
             // no IP ban on gameplay check
             return res.status(403).json({ configured: true, cheatDetected: true, error: 'Античит: аномальный прирост капитала' });

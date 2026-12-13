@@ -103,8 +103,8 @@ async function ipFirewallPrecheck(req, res) {
   return ip;
 }
 
-const MAX_SINGLE_SKIN_PRICE = 3500000;
-const MAX_BALANCE = 250000000;
+const MAX_SINGLE_SKIN_PRICE = 25000000;
+const MAX_BALANCE = 1000000000;
 const REFILL_AMOUNT = 7500;
 const REFILL_COOLDOWN_MS = 10 * 60 * 1000;
 
@@ -278,7 +278,7 @@ function detectSuspiciousJump(existing, incoming) {
   }
 
   // Hard sanity cap per sync window: max plausible gain per single sync
-  const maxPlausibleGain = REFILL_AMOUNT + Math.max(1, openedDelta) * 2800000 + upgDelta * 3000000 + 250000;
+  const maxPlausibleGain = REFILL_AMOUNT + Math.max(1, openedDelta) * 15000000 + upgDelta * 15000000 + 250000;
   if (wealthDelta > maxPlausibleGain) {
     return 'Аномальный скачок капитала';
   }
