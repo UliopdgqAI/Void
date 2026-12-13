@@ -1,4 +1,4 @@
-// Vercel Serverless Function: Real Global Leaderboard powered by Upstash Redis (Vercel Marketplace)
+// Vercel Serverless Function: Real Global Leaderboard & Live Drops powered by Upstash Redis
 // Zero npm dependencies required — uses native Node 18+ fetch with Upstash REST API.
 
 const REDIS_URL =
@@ -10,8 +10,9 @@ const REDIS_TOKEN =
   process.env.UPSTASH_REDIS_REST_API_TOKEN ||
   '';
 
-const WEALTH_KEY = 'voidcase:wealth:zset';
-const PROFILES_KEY = 'voidcase:profiles:hash';
+const ZSET_KEY = 'voidcase:wealth:zset:v6';
+const HASH_KEY = 'voidcase:profiles:hash:v6';
+const DROPS_KEY = 'voidcase:livedrops:list:v6';
 
 async function redisCmd(commandArray) {
   const res = await fetch(REDIS_URL, {
@@ -23,138 +24,208 @@ async function redisCmd(commandArray) {
     body: JSON.stringify(commandArray)
   });
   if (!res.ok) {
-    throw new Error(`Redis HTTP ${res.status}`);
+    const txt = await res.text().catch(() => '');
+    throw new Error(`Redis HTTP ${res.status}: ${txt.slice(0, 160)}`);
   }
   const data = await res.json();
   if (data.error) throw new Error(data.error);
   return data.result;
 }
 
-function sanitizeStr(val, maxLen, fallback = '') {
-  if (typeof val !== 'string') return fallback;
-  return val.replace(/[<>]/g, '').trim().slice(0, maxLen) || fallback;
+function cleanStr(v, maxLen) {
+  return String(v || '').replace(/[<>]/g, '').trim().slice(0, maxLen);
 }
 
-function sanitizeNum(val, maxVal = 1e9) {
-  const n = Number(val);
-  if (!Number.isFinite(n) || n < 0) return 0;
-  return Math.min(maxVal, Math.round(n * 100) / 100);
+function safeAvatar(raw) {
+  let avatar = typeof raw === 'string' ? raw.trim() : '';
+  if (
+    avatar.length > 45000 ||
+    !(avatar.startsWith('data:image/webp;base64,') ||
+      avatar.startsWith('data:image/png;base64,') ||
+      avatar.startsWith('data:image/jpeg;base64,') ||
+      avatar.startsWith('data:image/svg+xml;utf8,'))
+  ) {
+    avatar = '';
+  }
+  return avatar;
 }
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store, max-age=0');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+  if (req.method === 'OPTIONS') {
+    return res.status(200).end();
+  }
+
+  const reqType = (req.query && req.query.type) || '';
 
   if (!REDIS_URL || !REDIS_TOKEN) {
+    if (reqType === 'drops') {
+      return res.status(200).json({ configured: false, drops: [] });
+    }
     return res.status(200).json({
       configured: false,
       players: [],
-      message: 'Upstash Redis не подключён в Vercel (добавьте интеграцию Upstash Redis в Storage).'
+      message: 'Upstash Redis not connected yet.'
     });
   }
 
   try {
+    // === GLOBAL LIVE DROPS ENDPOINT (?type=drops) ===
+    if (reqType === 'drops') {
+      if (req.method === 'GET') {
+        const rawList = await redisCmd(['LRANGE', DROPS_KEY, 0, 24]);
+        const drops = [];
+        if (Array.isArray(rawList)) {
+          for (const item of rawList) {
+            try {
+              const parsed = typeof item === 'string' ? JSON.parse(item) : item;
+              if (parsed && parsed.skinId) drops.push(parsed);
+            } catch {}
+          }
+        }
+        return res.status(200).json({ configured: true, drops });
+      }
+
+      if (req.method === 'POST') {
+        const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+        const incoming = Array.isArray(body.drops) ? body.drops.slice(0, 7) : [body];
+        const nick = cleanStr(body.nickname, 24) || 'Player';
+        const avatar = safeAvatar(body.avatar);
+        const pushed = [];
+
+        for (const d of incoming) {
+          if (!d || !d.skinId) continue;
+          const record = {
+            id: cleanStr(d.uid || ('d_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)), 40),
+            skinId: cleanStr(d.skinId, 64),
+            weapon: cleanStr(d.weapon, 40),
+            name: cleanStr(d.name, 48),
+            fullName: cleanStr(d.fullName, 80),
+            rarity: ['blue', 'purple', 'pink', 'red', 'gold'].includes(d.rarity) ? d.rarity : 'blue',
+            price: Math.max(0, Math.min(50000000, Math.round(Number(d.price) || 0))),
+            statTrak: Boolean(d.statTrak),
+            isUpgrade: Boolean(d.isUpgrade),
+            nickname: nick,
+            avatar,
+            ts: Date.now()
+          };
+          await redisCmd(['LPUSH', DROPS_KEY, JSON.stringify(record)]);
+          pushed.push(record);
+        }
+        if (pushed.length) {
+          await redisCmd(['LTRIM', DROPS_KEY, 0, 29]);
+        }
+        return res.status(200).json({ configured: true, pushed: pushed.length });
+      }
+
+      return res.status(405).json({ error: 'Method not allowed' });
+    }
+
+    // === GLOBAL RICH PLAYERS LEADERBOARD ===
     if (req.method === 'GET') {
-      // Fetch top 50 richest players descending
-      const raw = await redisCmd(['ZREVRANGE', WEALTH_KEY, '0', '49', 'WITHSCORES']);
-      if (!Array.isArray(raw) || raw.length === 0) {
+      const zres = await redisCmd(['ZREVRANGE', ZSET_KEY, 0, 49, 'WITHSCORES']);
+      if (!Array.isArray(zres) || zres.length === 0) {
         return res.status(200).json({ configured: true, players: [] });
       }
 
       const ids = [];
-      const scores = {};
-      for (let i = 0; i < raw.length; i += 2) {
-        const id = raw[i];
-        const score = Number(raw[i + 1]) || 0;
+      const scores = new Map();
+      for (let i = 0; i < zres.length; i += 2) {
+        const id = String(zres[i]);
+        const score = Math.round(Number(zres[i + 1]) || 0);
         ids.push(id);
-        scores[id] = score;
+        scores.set(id, score);
       }
 
-      const profilesRaw = await redisCmd(['HMGET', PROFILES_KEY, ...ids]);
+      const profilesRaw = await redisCmd(['HMGET', HASH_KEY, ...ids]);
       const players = [];
-      ids.forEach((id, idx) => {
-        const pStr = Array.isArray(profilesRaw) ? profilesRaw[idx] : null;
-        if (!pStr) return;
+      for (let i = 0; i < ids.length; i++) {
+        const id = ids[i];
+        let profile = null;
         try {
-          const p = JSON.parse(pStr);
-          players.push({
-            id,
-            rank: players.length + 1,
-            nickname: p.nickname || 'Player',
-            tag: p.tag || 'CS2 Player',
-            avatar: p.avatar || '',
-            balance: Number(p.balance) || 0,
-            inventoryValue: Number(p.inventoryValue) || 0,
-            totalWealth: scores[id] ?? (Number(p.totalWealth) || 0),
-            opened: Number(p.opened) || 0,
-            upgradesWon: Number(p.upgradesWon) || 0,
-            bestDrop: p.bestDrop || null,
-            updatedAt: p.updatedAt || Date.now()
-          });
-        } catch (_) {}
-      });
+          profile = profilesRaw && profilesRaw[i] ? JSON.parse(profilesRaw[i]) : null;
+        } catch {}
+        if (!profile) continue;
+        players.push({
+          id,
+          rank: players.length + 1,
+          nickname: profile.nickname || 'Player',
+          tag: profile.tag || 'CS2',
+          avatar: profile.avatar || '',
+          balance: Math.round(Number(profile.balance) || 0),
+          inventoryValue: Math.round(Number(profile.inventoryValue) || 0),
+          totalWealth: scores.get(id) ?? Math.round((Number(profile.balance) || 0) + (Number(profile.inventoryValue) || 0)),
+          opened: Number(profile.opened) || 0,
+          upgradesWon: Number(profile.upgradesWon) || 0,
+          bestDrop: profile.bestDrop || null,
+          updatedAt: profile.updatedAt || Date.now()
+        });
+      }
 
       return res.status(200).json({ configured: true, players });
     }
 
     if (req.method === 'POST') {
-      const body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
-      const id = sanitizeStr(body.id, 64);
-      if (!id || !/^[a-zA-Z0-9_-]{6,64}$/.test(id)) {
+      const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+      const id = cleanStr(body.id, 48).replace(/[^a-zA-Z0-9_-]/g, '');
+      if (!id || id.length < 4) {
         return res.status(400).json({ error: 'Invalid player id' });
       }
 
-      const balance = sanitizeNum(body.balance, 50000000);
-      const inventoryValue = sanitizeNum(body.inventoryValue, 50000000);
-      const totalWealth = Math.round((balance + inventoryValue) * 100) / 100;
-
-      // Limit avatar size to keep Redis fast
-      let avatar = '';
-      if (typeof body.avatar === 'string' && body.avatar.length <= 45000) {
-        if (body.avatar.startsWith('data:image/')) {
-          avatar = body.avatar;
-        }
-      }
+      const nickname = cleanStr(body.nickname, 24) || 'Player';
+      const tag = cleanStr(body.tag, 26) || 'CS2';
+      const balance = Math.max(0, Math.min(500000000, Math.round(Number(body.balance) || 0)));
+      const inventoryValue = Math.max(0, Math.min(500000000, Math.round(Number(body.inventoryValue) || 0)));
+      const totalWealth = Math.round(balance + inventoryValue);
+      const opened = Math.max(0, Math.min(1000000, Math.floor(Number(body.opened) || 0)));
+      const upgradesWon = Math.max(0, Math.min(1000000, Math.floor(Number(body.upgradesWon) || 0)));
+      const avatar = safeAvatar(body.avatar);
 
       let bestDrop = null;
       if (body.bestDrop && typeof body.bestDrop === 'object') {
         bestDrop = {
-          fullName: sanitizeStr(body.bestDrop.fullName, 80),
-          rarity: sanitizeStr(body.bestDrop.rarity, 16, 'blue'),
-          price: sanitizeNum(body.bestDrop.price, 10000000)
+          fullName: cleanStr(body.bestDrop.fullName, 64),
+          rarity: ['blue', 'purple', 'pink', 'red', 'gold'].includes(body.bestDrop.rarity)
+            ? body.bestDrop.rarity
+            : 'blue',
+          price: Math.max(0, Math.min(50000000, Math.round(Number(body.bestDrop.price) || 0)))
         };
       }
 
-      const profileObj = {
-        nickname: sanitizeStr(body.nickname, 22, 'VoidPlayer'),
-        tag: sanitizeStr(body.tag, 26, 'CS2 Player'),
+      const record = {
+        id,
+        nickname,
+        tag,
         avatar,
         balance,
         inventoryValue,
         totalWealth,
-        opened: Math.floor(sanitizeNum(body.opened, 1000000)),
-        upgradesWon: Math.floor(sanitizeNum(body.upgradesWon, 1000000)),
+        opened,
+        upgradesWon,
         bestDrop,
         updatedAt: Date.now()
       };
 
-      await Promise.all([
-        redisCmd(['ZADD', WEALTH_KEY, String(totalWealth), id]),
-        redisCmd(['HSET', PROFILES_KEY, id, JSON.stringify(profileObj)])
-      ]);
+      await redisCmd(['ZADD', ZSET_KEY, totalWealth, id]);
+      await redisCmd(['HSET', HASH_KEY, id, JSON.stringify(record)]);
+      const revRank = await redisCmd(['ZREVRANK', ZSET_KEY, id]);
 
-      const rankZero = await redisCmd(['ZREVRANK', WEALTH_KEY, id]);
       return res.status(200).json({
         configured: true,
-        ok: true,
-        rank: typeof rankZero === 'number' ? rankZero + 1 : null,
+        rank: revRank !== null && revRank !== undefined ? Number(revRank) + 1 : null,
         totalWealth
       });
     }
 
-    res.setHeader('Allow', 'GET, POST');
     return res.status(405).json({ error: 'Method not allowed' });
   } catch (err) {
-    console.error('Leaderboard API error:', err);
-    return res.status(500).json({ error: 'Leaderboard storage error' });
+    return res.status(500).json({
+      configured: true,
+      error: err && err.message ? err.message : 'Leaderboard server error'
+    });
   }
 }
