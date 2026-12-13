@@ -15,8 +15,8 @@ const ACCOUNTS_HASH_KEY = 'voidcase:accounts:hash:v1';
 const SYNCCODES_HASH_KEY = 'voidcase:synccodes:hash:v1';
 const TOKENS_HASH_KEY = 'voidcase:acctokens:hash:v1';
 const RATELIMIT_PREFIX = 'voidcase:rl:acc:';
-const BAN_IP_PREFIX = 'voidcase:ban:ip:';
-const STRIKE_IP_PREFIX = 'voidcase:strikes:ip:';
+const BAN_IP_PREFIX = 'voidcase:ban:v2:ip:';
+const STRIKE_IP_PREFIX = 'voidcase:strikes:v2:ip:';
 const RL_IP10_PREFIX = 'voidcase:rl:ip10:';
 const RL_IP60_PREFIX = 'voidcase:rl:ip60:';
 const BANLOG_KEY = 'voidcase:sec:banlog:v1';
@@ -391,7 +391,6 @@ export default async function handler(req, res) {
       if (storedToken && providedToken !== storedToken) {
         // Allow seamless migration only if caller proves they know the account's secret syncCode
         if (!(existing && existing.syncCode && incoming.syncCode && existing.syncCode === incoming.syncCode)) {
-          await recordIpStrike(clientIp, 'Account authToken hijack attempt', 2, 7200);
           return res.status(403).json({
             ok: false,
             configured: true,

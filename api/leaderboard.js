@@ -18,8 +18,8 @@ const RL_LB_PREFIX = 'voidcase:rl:lb:';
 const RL_DROP_PREFIX = 'voidcase:rl:drop:';
 const MAX_SINGLE_SKIN_PRICE = 3500000;
 const MAX_BALANCE = 250000000;
-const BAN_IP_PREFIX = 'voidcase:ban:ip:';
-const STRIKE_IP_PREFIX = 'voidcase:strikes:ip:';
+const BAN_IP_PREFIX = 'voidcase:ban:v2:ip:';
+const STRIKE_IP_PREFIX = 'voidcase:strikes:v2:ip:';
 const RL_IP10_PREFIX = 'voidcase:rl:ip10:';
 const RL_IP60_PREFIX = 'voidcase:rl:ip60:';
 const BANLOG_KEY = 'voidcase:sec:banlog:v1';
@@ -243,7 +243,6 @@ export default async function handler(req, res) {
         const playerId = cleanStr(body.playerId, 48).replace(/[^a-zA-Z0-9_-]/g, '');
         const reqToken = cleanStr(body.authToken || req.headers['x-auth-token'], 80);
         if (!playerId || !(await verifyPlayerToken(playerId, reqToken))) {
-          await recordIpStrike(clientIp, 'Unauthorized drop push', 2, 7200);
           return res.status(403).json({ configured: true, error: 'Unauthorized drop push' });
         }
         if (!(await checkRateLimit(RL_DROP_PREFIX, playerId, 14, 15))) {
@@ -342,7 +341,6 @@ export default async function handler(req, res) {
       }
       const reqToken = cleanStr(body.authToken || req.headers['x-auth-token'], 80);
       if (!(await verifyPlayerToken(id, reqToken))) {
-        await recordIpStrike(clientIp, 'Unauthorized leaderboard sync', 2, 7200);
         return res.status(403).json({ configured: true, cheatDetected: true, error: 'Ошибка авторизации профиля' });
       }
       if (!(await checkRateLimit(RL_LB_PREFIX, id, 30, 30))) {
