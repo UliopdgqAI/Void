@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 // Vercel Serverless Function: Real Global Leaderboard, Live Drops & Public Profiles (Upstash Redis)
 // Zero npm dependencies required — uses native Node 18+ fetch with Upstash REST API.
 
@@ -10,7 +11,6 @@ const REDIS_TOKEN =
   process.env.UPSTASH_REDIS_REST_API_TOKEN ||
   '';
 
-const crypto = require('crypto');
 const ZSET_KEY = 'voidcase:wealth:zset:v6';
 const ACCOUNTS_HASH_KEY = 'voidcase:accounts:hash:v1';
 const MEDIA_KEY_PREFIX = 'voidcase:media:v1:';
