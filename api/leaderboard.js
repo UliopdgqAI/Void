@@ -1,4 +1,4 @@
-// Vercel Serverless Function: Real Global Leaderboard & Live Drops powered by Upstash Redis
+// Vercel Serverless Function: Real Global Leaderboard, Live Drops & Public Profiles (Upstash Redis)
 // Zero npm dependencies required — uses native Node 18+ fetch with Upstash REST API.
 
 const REDIS_URL =
@@ -13,6 +13,29 @@ const REDIS_TOKEN =
 const ZSET_KEY = 'voidcase:wealth:zset:v6';
 const HASH_KEY = 'voidcase:profiles:hash:v6';
 const DROPS_KEY = 'voidcase:livedrops:list:v6';
+const TOKENS_HASH_KEY = 'voidcase:acctokens:hash:v1';
+const RL_LB_PREFIX = 'voidcase:rl:lb:';
+const RL_DROP_PREFIX = 'voidcase:rl:drop:';
+const MAX_SINGLE_SKIN_PRICE = 3500000;
+const MAX_BALANCE = 250000000;
+
+async function checkRateLimit(prefix, id, limit, ttlSec) {
+  try {
+    const key = prefix + id;
+    const cnt = await redisCmd(['INCR', key]);
+    if (Number(cnt) === 1) await redisCmd(['EXPIRE', key, String(ttlSec)]);
+    return Number(cnt) <= limit;
+  } catch {
+    return true;
+  }
+}
+
+async function verifyPlayerToken(playerId, providedToken) {
+  if (!playerId) return false;
+  const stored = await redisCmd(['HGET', TOKENS_HASH_KEY, playerId]);
+  if (!stored) return true;
+  return Boolean(providedToken && stored === providedToken);
+}
 
 async function redisCmd(commandArray) {
   const res = await fetch(REDIS_URL, {
@@ -38,23 +61,47 @@ function cleanStr(v, maxLen) {
 
 function safeAvatar(raw) {
   let avatar = typeof raw === 'string' ? raw.trim() : '';
+  if (!avatar || avatar.length > 48000) return '';
+  const low = avatar.toLowerCase();
+  if (low.includes('<script') || low.includes('javascript:') || low.includes('onerror') || low.includes('onload') || low.includes('foreignobject') || low.includes('onclick')) {
+    return '';
+  }
   if (
-    avatar.length > 45000 ||
     !(avatar.startsWith('data:image/webp;base64,') ||
       avatar.startsWith('data:image/png;base64,') ||
       avatar.startsWith('data:image/jpeg;base64,') ||
       avatar.startsWith('data:image/svg+xml;utf8,'))
   ) {
-    avatar = '';
+    return '';
   }
   return avatar;
+}
+
+function sanitizeSkinItem(d) {
+  if (!d || typeof d !== 'object') return null;
+  const rar = ['blue', 'purple', 'pink', 'red', 'gold'].includes(d.rarity) ? d.rarity : 'blue';
+  return {
+    skinId: cleanStr(d.skinId, 64),
+    weapon: cleanStr(d.weapon, 40),
+    name: cleanStr(d.name, 48),
+    fullName: cleanStr(d.fullName, 80),
+    rarity: rar,
+    price: Math.max(0, Math.min(MAX_SINGLE_SKIN_PRICE, Math.round(Number(d.price) || 0))),
+    wearCode: cleanStr(d.wearCode, 6) || 'FT',
+    floatVal: Math.max(0, Math.min(1, Number(d.floatVal) || 0.15)),
+    statTrak: Boolean(d.statTrak),
+    sourceType: d.sourceType === 'upgrade' ? 'upgrade' : 'case',
+    caseName: cleanStr(d.caseName, 40) || 'Кейс',
+    upgradeMult: d.upgradeMult ? cleanStr(d.upgradeMult, 10) : '',
+    timestamp: Number(d.timestamp) || Date.now()
+  };
 }
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store, max-age=0');
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Auth-Token');
 
   if (req.method === 'OPTIONS') {
     return res.status(200).end();
@@ -63,9 +110,8 @@ export default async function handler(req, res) {
   const reqType = (req.query && req.query.type) || '';
 
   if (!REDIS_URL || !REDIS_TOKEN) {
-    if (reqType === 'drops') {
-      return res.status(200).json({ configured: false, drops: [] });
-    }
+    if (reqType === 'drops') return res.status(200).json({ configured: false, drops: [] });
+    if (reqType === 'profile') return res.status(200).json({ configured: false, profile: null });
     return res.status(200).json({
       configured: false,
       players: [],
@@ -74,6 +120,21 @@ export default async function handler(req, res) {
   }
 
   try {
+    // === PUBLIC PLAYER PROFILE ENDPOINT (?type=profile&id=<id>) ===
+    if (reqType === 'profile') {
+      if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
+      const targetId = cleanStr(req.query && req.query.id, 48).replace(/[^a-zA-Z0-9_-]/g, '');
+      if (!targetId) return res.status(400).json({ error: 'Missing player id' });
+      const raw = await redisCmd(['HGET', HASH_KEY, targetId]);
+      if (!raw) return res.status(404).json({ configured: true, profile: null });
+      let profile = null;
+      try { profile = JSON.parse(raw); } catch {}
+      if (!profile) return res.status(404).json({ configured: true, profile: null });
+      const revRank = await redisCmd(['ZREVRANK', ZSET_KEY, targetId]);
+      profile.rank = revRank !== null && revRank !== undefined ? Number(revRank) + 1 : null;
+      return res.status(200).json({ configured: true, profile });
+    }
+
     // === GLOBAL LIVE DROPS ENDPOINT (?type=drops) ===
     if (reqType === 'drops') {
       if (req.method === 'GET') {
@@ -93,6 +154,14 @@ export default async function handler(req, res) {
       if (req.method === 'POST') {
         const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
         const incoming = Array.isArray(body.drops) ? body.drops.slice(0, 7) : [body];
+        const playerId = cleanStr(body.playerId, 48).replace(/[^a-zA-Z0-9_-]/g, '');
+        const reqToken = cleanStr(body.authToken || req.headers['x-auth-token'], 80);
+        if (!playerId || !(await verifyPlayerToken(playerId, reqToken))) {
+          return res.status(403).json({ configured: true, error: 'Unauthorized drop push' });
+        }
+        if (!(await checkRateLimit(RL_DROP_PREFIX, playerId, 14, 15))) {
+          return res.status(429).json({ configured: true, error: 'Too many drops' });
+        }
         const nick = cleanStr(body.nickname, 24) || 'Player';
         const avatar = safeAvatar(body.avatar);
         const pushed = [];
@@ -101,14 +170,16 @@ export default async function handler(req, res) {
           if (!d || !d.skinId) continue;
           const record = {
             id: cleanStr(d.uid || ('d_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)), 40),
+            playerId,
             skinId: cleanStr(d.skinId, 64),
             weapon: cleanStr(d.weapon, 40),
             name: cleanStr(d.name, 48),
             fullName: cleanStr(d.fullName, 80),
             rarity: ['blue', 'purple', 'pink', 'red', 'gold'].includes(d.rarity) ? d.rarity : 'blue',
-            price: Math.max(0, Math.min(50000000, Math.round(Number(d.price) || 0))),
+            price: Math.max(0, Math.min(MAX_SINGLE_SKIN_PRICE, Math.round(Number(d.price) || 0))),
             statTrak: Boolean(d.statTrak),
             isUpgrade: Boolean(d.isUpgrade),
+            caseName: cleanStr(d.caseName, 40) || '',
             nickname: nick,
             avatar,
             ts: Date.now()
@@ -160,8 +231,15 @@ export default async function handler(req, res) {
           inventoryValue: Math.round(Number(profile.inventoryValue) || 0),
           totalWealth: scores.get(id) ?? Math.round((Number(profile.balance) || 0) + (Number(profile.inventoryValue) || 0)),
           opened: Number(profile.opened) || 0,
+          upgradesTotal: Number(profile.upgradesTotal) || 0,
           upgradesWon: Number(profile.upgradesWon) || 0,
+          spent: Math.round(Number(profile.spent) || 0),
+          won: Math.round(Number(profile.won) || 0),
+          joinedAt: Number(profile.joinedAt) || Date.now(),
+          byRarity: profile.byRarity || null,
           bestDrop: profile.bestDrop || null,
+          topSkins: Array.isArray(profile.topSkins) ? profile.topSkins.slice(0, 12) : [],
+          recentDrops: Array.isArray(profile.recentDrops) ? profile.recentDrops.slice(0, 12) : [],
           updatedAt: profile.updatedAt || Date.now()
         });
       }
@@ -175,26 +253,43 @@ export default async function handler(req, res) {
       if (!id || id.length < 4) {
         return res.status(400).json({ error: 'Invalid player id' });
       }
+      const reqToken = cleanStr(body.authToken || req.headers['x-auth-token'], 80);
+      if (!(await verifyPlayerToken(id, reqToken))) {
+        return res.status(403).json({ configured: true, cheatDetected: true, error: 'Ошибка авторизации профиля' });
+      }
+      if (!(await checkRateLimit(RL_LB_PREFIX, id, 30, 30))) {
+        return res.status(429).json({ configured: true, error: 'Слишком частые запросы' });
+      }
 
       const nickname = cleanStr(body.nickname, 24) || 'Player';
       const tag = cleanStr(body.tag, 26) || 'CS2';
-      const balance = Math.max(0, Math.min(500000000, Math.round(Number(body.balance) || 0)));
-      const inventoryValue = Math.max(0, Math.min(500000000, Math.round(Number(body.inventoryValue) || 0)));
+      const balance = Math.max(0, Math.min(MAX_BALANCE, Math.round(Number(body.balance) || 0)));
+      const inventoryValue = Math.max(0, Math.min(MAX_BALANCE, Math.round(Number(body.inventoryValue) || 0)));
       const totalWealth = Math.round(balance + inventoryValue);
       const opened = Math.max(0, Math.min(1000000, Math.floor(Number(body.opened) || 0)));
+      const upgradesTotal = Math.max(0, Math.min(1000000, Math.floor(Number(body.upgradesTotal) || 0)));
       const upgradesWon = Math.max(0, Math.min(1000000, Math.floor(Number(body.upgradesWon) || 0)));
+      const spent = Math.max(0, Math.min(5000000000, Math.round(Number(body.spent) || 0)));
+      const won = Math.max(0, Math.min(5000000000, Math.round(Number(body.won) || 0)));
+      const joinedAt = Number(body.joinedAt) || Date.now();
       const avatar = safeAvatar(body.avatar);
 
-      let bestDrop = null;
-      if (body.bestDrop && typeof body.bestDrop === 'object') {
-        bestDrop = {
-          fullName: cleanStr(body.bestDrop.fullName, 64),
-          rarity: ['blue', 'purple', 'pink', 'red', 'gold'].includes(body.bestDrop.rarity)
-            ? body.bestDrop.rarity
-            : 'blue',
-          price: Math.max(0, Math.min(50000000, Math.round(Number(body.bestDrop.price) || 0)))
-        };
-      }
+      const br = body.byRarity && typeof body.byRarity === 'object' ? body.byRarity : {};
+      const byRarity = {
+        blue: Math.max(0, Math.floor(Number(br.blue) || 0)),
+        purple: Math.max(0, Math.floor(Number(br.purple) || 0)),
+        pink: Math.max(0, Math.floor(Number(br.pink) || 0)),
+        red: Math.max(0, Math.floor(Number(br.red) || 0)),
+        gold: Math.max(0, Math.floor(Number(br.gold) || 0))
+      };
+
+      const bestDrop = sanitizeSkinItem(body.bestDrop);
+      const topSkins = Array.isArray(body.topSkins)
+        ? body.topSkins.slice(0, 12).map(sanitizeSkinItem).filter(Boolean)
+        : [];
+      const recentDrops = Array.isArray(body.recentDrops)
+        ? body.recentDrops.slice(0, 12).map(sanitizeSkinItem).filter(Boolean)
+        : [];
 
       const record = {
         id,
@@ -205,10 +300,40 @@ export default async function handler(req, res) {
         inventoryValue,
         totalWealth,
         opened,
+        upgradesTotal,
         upgradesWon,
+        spent,
+        won,
+        joinedAt,
+        byRarity,
         bestDrop,
+        topSkins,
+        recentDrops,
         updatedAt: Date.now()
       };
+
+      const prevRaw = await redisCmd(['HGET', HASH_KEY, id]);
+      if (prevRaw) {
+        try {
+          const prev = JSON.parse(prevRaw);
+          const prevWealth = Number(prev.totalWealth) || 0;
+          const wealthDelta = totalWealth - prevWealth;
+          const openedDelta = opened - (Number(prev.opened) || 0);
+          const upgDelta = upgradesTotal - (Number(prev.upgradesTotal) || 0);
+          if (openedDelta < 0 || upgDelta < 0) {
+            return res.status(403).json({ configured: true, cheatDetected: true, error: 'Античит: откат статистики' });
+          }
+          if (openedDelta === 0 && upgDelta === 0 && wealthDelta > 12000) {
+            return res.status(403).json({ configured: true, cheatDetected: true, error: 'Античит: накрутка баланса заблокирована' });
+          }
+          const maxGain = 10000 + openedDelta * 2200000 + upgDelta * 2500000 + 25000;
+          if (wealthDelta > maxGain) {
+            return res.status(403).json({ configured: true, cheatDetected: true, error: 'Античит: аномальный прирост капитала' });
+          }
+        } catch {}
+      } else if (opened === 0 && upgradesTotal === 0 && totalWealth > 25000) {
+        return res.status(403).json({ configured: true, cheatDetected: true, error: 'Античит: фейковый стартовый баланс' });
+      }
 
       await redisCmd(['ZADD', ZSET_KEY, totalWealth, id]);
       await redisCmd(['HSET', HASH_KEY, id, JSON.stringify(record)]);
