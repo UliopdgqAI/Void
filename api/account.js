@@ -138,7 +138,8 @@ function cleanSyncCode(raw) {
 
 function safeAvatar(raw) {
   let avatar = typeof raw === 'string' ? raw.trim() : '';
-  if (!avatar || avatar.length > 750000) return '';
+  if (!avatar || avatar.length > 2900000) return '';
+  if (/^\/api\/leaderboard\?type=media&id=[a-zA-Z0-9_-]{8,64}$/.test(avatar)) return avatar;
   const low = avatar.toLowerCase();
   // Block SVG XSS vectors (<script>, onload, onerror, javascript:, foreignObject)
   if (
@@ -166,7 +167,8 @@ function safeAvatar(raw) {
 
 function safeBanner(raw) {
   const s = typeof raw === 'string' ? raw.trim() : '';
-  if (!s || s.length > 950000) return '';
+  if (!s || s.length > 2900000) return '';
+  if (/^\/api\/leaderboard\?type=media&id=[a-zA-Z0-9_-]{8,64}$/.test(s)) return s;
   if (/^preset:[a-z0-9_-]{1,32}$/i.test(s)) return s;
   const low = s.toLowerCase();
   if (low.includes('<script') || low.includes('javascript:') || low.includes('onerror') || low.includes('onload')) return '';

@@ -10,7 +10,11 @@ const REDIS_TOKEN =
   process.env.UPSTASH_REDIS_REST_API_TOKEN ||
   '';
 
+const crypto = require('crypto');
 const ZSET_KEY = 'voidcase:wealth:zset:v6';
+const ACCOUNTS_HASH_KEY = 'voidcase:accounts:hash:v1';
+const MEDIA_KEY_PREFIX = 'voidcase:media:v1:';
+const RL_MEDIA_PREFIX = 'voidcase:rl:media:';
 const HASH_KEY = 'voidcase:profiles:hash:v6';
 const DROPS_KEY = 'voidcase:livedrops:list:v6';
 const CHAT_KEY = 'voidcase:chat:list:v1';
@@ -152,7 +156,8 @@ function cleanStr(v, maxLen) {
 
 function safeAvatar(raw) {
   let avatar = typeof raw === 'string' ? raw.trim() : '';
-  if (!avatar || avatar.length > 750000) return '';
+  if (!avatar || avatar.length > 2900000) return '';
+  if (/^\/api\/leaderboard\?type=media&id=[a-zA-Z0-9_-]{8,64}$/.test(avatar)) return avatar;
   const low = avatar.toLowerCase();
   if (low.includes('<script') || low.includes('javascript:') || low.includes('onerror') || low.includes('onload') || low.includes('foreignobject') || low.includes('onclick')) {
     return '';
@@ -185,6 +190,11 @@ function sanitizeSkinItem(d) {
     sourceType: d.sourceType === 'upgrade' ? 'upgrade' : 'case',
     caseName: cleanStr(d.caseName, 40) || 'Кейс',
     upgradeMult: d.upgradeMult ? cleanStr(d.upgradeMult, 10) : '',
+    stickers: Array.isArray(d.stickers) ? d.stickers.slice(0, 4).map(st => ({
+      id: cleanStr(st && st.id, 64),
+      name: cleanStr(st && st.name, 80),
+      price: Math.max(0, Math.min(MAX_SINGLE_SKIN_PRICE, Math.round(Number(st && st.price) || 0)))
+    })) : [],
     timestamp: Number(d.timestamp) || Date.now()
   };
 }
@@ -192,7 +202,8 @@ function sanitizeSkinItem(d) {
 
 function safeChatImage(raw) {
   const s = typeof raw === 'string' ? raw.trim() : '';
-  if (!s || s.length > 420000) return '';
+  if (!s || s.length > 2900000) return '';
+  if (/^\/api\/leaderboard\?type=media&id=[a-zA-Z0-9_-]{8,64}$/.test(s)) return s;
   const low = s.toLowerCase();
   if (low.includes('<script') || low.includes('javascript:') || low.includes('onerror') || low.includes('onload')) return '';
   if (s.startsWith('data:image/gif;base64,') || s.startsWith('data:image/webp;base64,') || s.startsWith('data:image/png;base64,') || s.startsWith('data:image/jpeg;base64,')) return s;
@@ -201,7 +212,8 @@ function safeChatImage(raw) {
 
 function safeBanner(raw) {
   const s = typeof raw === 'string' ? raw.trim() : '';
-  if (!s || s.length > 950000) return '';
+  if (!s || s.length > 2900000) return '';
+  if (/^\/api\/leaderboard\?type=media&id=[a-zA-Z0-9_-]{8,64}$/.test(s)) return s;
   if (/^preset:[a-z0-9_-]{1,32}$/i.test(s)) return s;
   const low = s.toLowerCase();
   if (low.includes('<script') || low.includes('javascript:') || low.includes('onerror') || low.includes('onload')) return '';
@@ -517,17 +529,130 @@ export default async function handler(req, res) {
       return res.status(405).json({ error: 'Method not allowed' });
     }
 
+    // === MEDIA UPLOAD & SERVING ENDPOINT (?type=media) — supports up to 2MB GIFs cleanly ===
+    if (reqType === 'media') {
+      if (req.method === 'GET') {
+        const mediaId = cleanStr(req.query && req.query.id, 64).replace(/[^a-zA-Z0-9_-]/g, '');
+        if (!mediaId || mediaId.length < 8) return res.status(400).end('Invalid media id');
+        const dataUrl = await redisCmd(['GET', MEDIA_KEY_PREFIX + mediaId]);
+        if (!dataUrl || typeof dataUrl !== 'string') return res.status(404).end('Not found');
+        const m = /^data:(image\/(?:gif|webp|png|jpeg));base64,([A-Za-z0-9+/=\s]+)$/.exec(dataUrl);
+        if (!m) return res.status(415).end('Unsupported media');
+        const buf = Buffer.from(m[2], 'base64');
+        res.setHeader('Content-Type', m[1]);
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        return res.status(200).send(buf);
+      }
+      if (req.method === 'POST') {
+        const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+        const playerId = cleanStr(body.playerId, 48).replace(/[^a-zA-Z0-9_-]/g, '');
+        const reqToken = cleanStr(body.authToken || req.headers['x-auth-token'], 80);
+        if (!playerId || playerId.length < 4 || !(await verifyPlayerToken(playerId, reqToken))) {
+          return res.status(403).json({ configured: true, error: 'Ошибка авторизации медиа' });
+        }
+        if (!(await checkRateLimit(RL_MEDIA_PREFIX, playerId, 20, 60))) {
+          return res.status(429).json({ configured: true, error: 'Слишком много загрузок, подожди минуту' });
+        }
+        const rawData = typeof body.data === 'string' ? body.data.trim() : '';
+        if (!rawData || rawData.length > 2900000) {
+          return res.status(413).json({ configured: true, error: 'Файл превышает лимит 2 МБ' });
+        }
+        const low = rawData.toLowerCase();
+        if (low.includes('<script') || low.includes('javascript:') || low.includes('onerror') || low.includes('onload')) {
+          return res.status(400).json({ configured: true, error: 'Недопустимый файл' });
+        }
+        if (!/^data:image\/(gif|webp|png|jpeg);base64,/.test(rawData)) {
+          return res.status(400).json({ configured: true, error: 'Поддерживаются GIF, WEBP, PNG, JPG' });
+        }
+        const kind = body.kind === 'banner' ? 'ban' : body.kind === 'chat' ? 'cht' : 'ava';
+        const mediaId = `${kind}_${crypto.randomBytes(9).toString('hex')}`;
+        if (kind === 'cht') {
+          await redisCmd(['SET', MEDIA_KEY_PREFIX + mediaId, rawData, 'EX', '2592000']);
+        } else {
+          await redisCmd(['SET', MEDIA_KEY_PREFIX + mediaId, rawData]);
+        }
+        return res.status(200).json({
+          configured: true,
+          ok: true,
+          id: mediaId,
+          url: `/api/leaderboard?type=media&id=${mediaId}`
+        });
+      }
+      return res.status(405).json({ error: 'Method not allowed' });
+    }
+
     // === PUBLIC PLAYER PROFILE ENDPOINT (?type=profile&id=<id>) ===
     if (reqType === 'profile') {
       if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
       const targetId = cleanStr(req.query && req.query.id, 48).replace(/[^a-zA-Z0-9_-]/g, '');
       if (!targetId) return res.status(400).json({ error: 'Missing player id' });
-      const raw = await redisCmd(['HGET', HASH_KEY, targetId]);
-      if (!raw) return res.status(404).json({ configured: true, profile: null });
+      const [raw, accRaw, revRank] = await Promise.all([
+        redisCmd(['HGET', HASH_KEY, targetId]),
+        redisCmd(['HGET', ACCOUNTS_HASH_KEY, targetId]).catch(() => null),
+        redisCmd(['ZREVRANK', ZSET_KEY, targetId]).catch(() => null)
+      ]);
       let profile = null;
-      try { profile = JSON.parse(raw); } catch {}
-      if (!profile) return res.status(404).json({ configured: true, profile: null });
-      const revRank = await redisCmd(['ZREVRANK', ZSET_KEY, targetId]);
+      let acc = null;
+      try { if (raw) profile = JSON.parse(raw); } catch {}
+      try { if (accRaw) acc = JSON.parse(accRaw); } catch {}
+      if (!profile && !acc) return res.status(404).json({ configured: true, profile: null });
+      if (!profile && acc) {
+        const inv = Array.isArray(acc.inventory) ? acc.inventory : [];
+        const invVal = inv.reduce((s, x) => s + (Number(x && x.price) || 0), 0);
+        profile = {
+          id: targetId,
+          nickname: (acc.profile && acc.profile.nickname) || 'VoidPlayer',
+          tag: (acc.profile && acc.profile.tag) || 'CS2',
+          avatar: (acc.profile && acc.profile.avatar) || '',
+          banner: (acc.profile && acc.profile.banner) || '',
+          frame: (acc.profile && acc.profile.frame) || 'none',
+          nickColor1: (acc.profile && acc.profile.nickColor1) || '',
+          nickColor2: (acc.profile && acc.profile.nickColor2) || '',
+          nickGradient: Boolean(acc.profile && acc.profile.nickGradient),
+          balance: Math.round(Number(acc.balance) || 0),
+          inventoryValue: Math.round(invVal),
+          totalWealth: Math.round((Number(acc.balance) || 0) + invVal),
+          opened: (acc.stats && acc.stats.opened) || 0,
+          spent: (acc.stats && acc.stats.spent) || 0,
+          won: (acc.stats && acc.stats.won) || 0,
+          upgradesTotal: (acc.stats && acc.stats.upgradesTotal) || 0,
+          upgradesWon: (acc.stats && acc.stats.upgradesWon) || 0,
+          joinedAt: (acc.profile && acc.profile.joinedAt) || Date.now(),
+          byRarity: (acc.stats && acc.stats.byRarity) || null,
+          bestDrop: (acc.stats && acc.stats.bestDrop) || null,
+          topSkins: [],
+          recentDrops: Array.isArray(acc.recentDrops) ? acc.recentDrops.slice(0, 12) : []
+        };
+      }
+      // Merge freshest live cosmetics & current inventory from account store
+      if (acc && acc.profile) {
+        if (acc.profile.avatar) profile.avatar = acc.profile.avatar;
+        if (acc.profile.banner) profile.banner = acc.profile.banner;
+        if (acc.profile.frame) profile.frame = acc.profile.frame;
+        if (acc.profile.nickColor1 !== undefined) profile.nickColor1 = acc.profile.nickColor1;
+        if (acc.profile.nickColor2 !== undefined) profile.nickColor2 = acc.profile.nickColor2;
+        if (acc.profile.nickGradient !== undefined) profile.nickGradient = Boolean(acc.profile.nickGradient);
+        if (acc.profile.nickname) profile.nickname = acc.profile.nickname;
+        if (acc.profile.tag) profile.tag = acc.profile.tag;
+      }
+      if (acc && Array.isArray(acc.inventory)) {
+        const liveInv = [...acc.inventory]
+          .sort((a, b) => (Number(b && b.price) || 0) - (Number(a && a.price) || 0))
+          .slice(0, 48)
+          .map(sanitizeSkinItem)
+          .filter(Boolean);
+        profile.currentInventory = liveInv;
+        profile.inventoryCount = acc.inventory.length;
+        const liveInvVal = acc.inventory.reduce((s, x) => s + (Number(x && x.price) || 0), 0);
+        profile.inventoryValue = Math.round(liveInvVal);
+        if (Number.isFinite(Number(acc.balance))) {
+          profile.balance = Math.round(Number(acc.balance));
+          profile.totalWealth = Math.round(profile.balance + profile.inventoryValue);
+        }
+      } else {
+        profile.currentInventory = Array.isArray(profile.topSkins) ? profile.topSkins : [];
+        profile.inventoryCount = profile.currentInventory.length;
+      }
       profile.rank = revRank !== null && revRank !== undefined ? Number(revRank) + 1 : null;
       return res.status(200).json({ configured: true, profile });
     }
@@ -624,6 +749,11 @@ export default async function handler(req, res) {
           nickname: profile.nickname || 'Player',
           tag: profile.tag || 'CS2',
           avatar: profile.avatar || '',
+          banner: profile.banner || '',
+          frame: profile.frame || 'none',
+          nickColor1: profile.nickColor1 || '',
+          nickColor2: profile.nickColor2 || '',
+          nickGradient: Boolean(profile.nickGradient),
           balance: Math.round(Number(profile.balance) || 0),
           inventoryValue: Math.round(Number(profile.inventoryValue) || 0),
           totalWealth: scores.get(id) ?? Math.round((Number(profile.balance) || 0) + (Number(profile.inventoryValue) || 0)),
