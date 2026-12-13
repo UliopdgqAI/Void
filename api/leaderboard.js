@@ -18,6 +18,89 @@ const RL_LB_PREFIX = 'voidcase:rl:lb:';
 const RL_DROP_PREFIX = 'voidcase:rl:drop:';
 const MAX_SINGLE_SKIN_PRICE = 3500000;
 const MAX_BALANCE = 250000000;
+const BAN_IP_PREFIX = 'voidcase:ban:ip:';
+const STRIKE_IP_PREFIX = 'voidcase:strikes:ip:';
+const RL_IP10_PREFIX = 'voidcase:rl:ip10:';
+const RL_IP60_PREFIX = 'voidcase:rl:ip60:';
+const BANLOG_KEY = 'voidcase:sec:banlog:v1';
+
+function getClientIp(req) {
+  const fwd = req.headers['x-forwarded-for'];
+  const raw = req.headers['x-real-ip'] || (typeof fwd === 'string' ? fwd.split(',')[0] : '') || (req.socket && req.socket.remoteAddress) || 'unknown';
+  return String(raw).trim().replace(/[^0-9a-fA-F.:]/g, '').slice(0, 48) || 'unknown';
+}
+
+async function recordIpStrike(ip, reason, weight = 1, banSeconds = 3600) {
+  if (!ip || ip === 'unknown') return false;
+  try {
+    const skey = STRIKE_IP_PREFIX + ip;
+    const total = await redisCmd(['INCRBY', skey, String(weight)]);
+    if (Number(total) <= weight) {
+      await redisCmd(['EXPIRE', skey, '3600']);
+    }
+    if (Number(total) >= 3) {
+      await redisCmd(['SET', BAN_IP_PREFIX + ip, cleanStr(reason, 80) || 'Suspicious activity', 'EX', String(banSeconds)]);
+      await redisCmd(['LPUSH', BANLOG_KEY, JSON.stringify({ ip, reason: cleanStr(reason, 80), ts: Date.now(), ttl: banSeconds })]);
+      await redisCmd(['LTRIM', BANLOG_KEY, '0', '99']);
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+async function ipFirewallPrecheck(req, res) {
+  const ip = getClientIp(req);
+  if (ip === 'unknown') return ip;
+
+  const clen = Number(req.headers['content-length'] || 0);
+  if (clen > 220000) {
+    await recordIpStrike(ip, 'Oversized payload flood', 3, 7200);
+    res.status(413).json({ configured: true, blocked: true, error: 'Payload too large' });
+    return null;
+  }
+
+  const ua = String(req.headers['user-agent'] || '').toLowerCase();
+  if (/(sqlmap|nikto|nuclei|masscan|zgrab|nmap|dirbuster|gobuster|wpscan)/.test(ua) || (req.method === 'POST' && ua.length < 6)) {
+    await recordIpStrike(ip, 'Automated scanner/bot request', 3, 14400);
+    res.status(403).json({ configured: true, blocked: true, error: 'Запрос заблокирован защитой' });
+    return null;
+  }
+
+  try {
+    const bannedReason = await redisCmd(['GET', BAN_IP_PREFIX + ip]);
+    if (bannedReason) {
+      res.setHeader('Retry-After', '3600');
+      res.status(403).json({ configured: true, blocked: true, error: 'Ваш IP временно заблокирован за подозрительную активность' });
+      return null;
+    }
+
+    const c10 = await redisCmd(['INCR', RL_IP10_PREFIX + ip]);
+    if (Number(c10) === 1) await redisCmd(['EXPIRE', RL_IP10_PREFIX + ip, '10']);
+    if (Number(c10) > 65) {
+      await recordIpStrike(ip, 'DDoS burst flood (>65 req/10s)', 3, 7200);
+      res.setHeader('Retry-After', '7200');
+      res.status(429).json({ configured: true, blocked: true, error: 'IP заблокирован за DDoS-флуд' });
+      return null;
+    }
+    if (Number(c10) > 35) {
+      await recordIpStrike(ip, 'High burst rate (>35 req/10s)', 1, 3600);
+      res.setHeader('Retry-After', '15');
+      res.status(429).json({ configured: true, error: 'Слишком много запросов с вашего IP' });
+      return null;
+    }
+
+    const c60 = await redisCmd(['INCR', RL_IP60_PREFIX + ip]);
+    if (Number(c60) === 1) await redisCmd(['EXPIRE', RL_IP60_PREFIX + ip, '60']);
+    if (Number(c60) > 140) {
+      await recordIpStrike(ip, 'Sustained DDoS flood (>140 req/min)', 2, 3600);
+      res.setHeader('Retry-After', '60');
+      res.status(429).json({ configured: true, error: 'Превышен лимит запросов' });
+      return null;
+    }
+  } catch {}
+
+  return ip;
+}
 
 async function checkRateLimit(prefix, id, limit, ttlSec) {
   try {
@@ -120,6 +203,9 @@ export default async function handler(req, res) {
   }
 
   try {
+    const clientIp = await ipFirewallPrecheck(req, res);
+    if (!clientIp) return;
+
     // === PUBLIC PLAYER PROFILE ENDPOINT (?type=profile&id=<id>) ===
     if (reqType === 'profile') {
       if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
@@ -157,6 +243,7 @@ export default async function handler(req, res) {
         const playerId = cleanStr(body.playerId, 48).replace(/[^a-zA-Z0-9_-]/g, '');
         const reqToken = cleanStr(body.authToken || req.headers['x-auth-token'], 80);
         if (!playerId || !(await verifyPlayerToken(playerId, reqToken))) {
+          await recordIpStrike(clientIp, 'Unauthorized drop push', 2, 7200);
           return res.status(403).json({ configured: true, error: 'Unauthorized drop push' });
         }
         if (!(await checkRateLimit(RL_DROP_PREFIX, playerId, 14, 15))) {
@@ -255,6 +342,7 @@ export default async function handler(req, res) {
       }
       const reqToken = cleanStr(body.authToken || req.headers['x-auth-token'], 80);
       if (!(await verifyPlayerToken(id, reqToken))) {
+        await recordIpStrike(clientIp, 'Unauthorized leaderboard sync', 2, 7200);
         return res.status(403).json({ configured: true, cheatDetected: true, error: 'Ошибка авторизации профиля' });
       }
       if (!(await checkRateLimit(RL_LB_PREFIX, id, 30, 30))) {
@@ -321,18 +409,22 @@ export default async function handler(req, res) {
           const openedDelta = opened - (Number(prev.opened) || 0);
           const upgDelta = upgradesTotal - (Number(prev.upgradesTotal) || 0);
           if (openedDelta < 0 || upgDelta < 0) {
+            await recordIpStrike(clientIp, 'Античит: откат статистики', 2, 7200);
             return res.status(403).json({ configured: true, cheatDetected: true, error: 'Античит: откат статистики' });
           }
           if (openedDelta === 0 && upgDelta === 0 && wealthDelta > 12000) {
+            await recordIpStrike(clientIp, 'Античит: накрутка баланса заблокирована', 2, 7200);
             return res.status(403).json({ configured: true, cheatDetected: true, error: 'Античит: накрутка баланса заблокирована' });
           }
           const maxGain = 10000 + openedDelta * 2200000 + upgDelta * 2500000 + 25000;
           if (wealthDelta > maxGain) {
+            await recordIpStrike(clientIp, 'Античит: аномальный прирост капитала', 2, 7200);
             return res.status(403).json({ configured: true, cheatDetected: true, error: 'Античит: аномальный прирост капитала' });
           }
         } catch {}
       } else if (opened === 0 && upgradesTotal === 0 && totalWealth > 25000) {
-        return res.status(403).json({ configured: true, cheatDetected: true, error: 'Античит: фейковый стартовый баланс' });
+        await recordIpStrike(clientIp, 'Античит: фейковый стартовый баланс', 2, 7200);
+            return res.status(403).json({ configured: true, cheatDetected: true, error: 'Античит: фейковый стартовый баланс' });
       }
 
       await redisCmd(['ZADD', ZSET_KEY, totalWealth, id]);
