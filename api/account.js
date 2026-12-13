@@ -14,6 +14,8 @@ const REDIS_TOKEN =
 const ACCOUNTS_HASH_KEY = 'voidcase:accounts:hash:v1';
 const SYNCCODES_HASH_KEY = 'voidcase:synccodes:hash:v1';
 const TOKENS_HASH_KEY = 'voidcase:acctokens:hash:v2';
+const PARTNERS_SET_KEY = 'voidcase:partners:set:v1';
+const BANNED_ACC_HASH = 'voidcase:banned_acc:hash:v1';
 const RATELIMIT_PREFIX = 'voidcase:rl:acc:';
 const BAN_IP_PREFIX = 'voidcase:ban:v4:ip:';
 const STRIKE_IP_PREFIX = 'voidcase:strikes:v4:ip:';
@@ -165,6 +167,16 @@ function sanitizeInvItem(it) {
   const rar = ['blue', 'purple', 'pink', 'red', 'gold'].includes(it.rarity) ? it.rarity : 'blue';
   const rawPrice = Number(it.price) || 0;
   if (!Number.isFinite(rawPrice) || rawPrice < 0 || rawPrice > MAX_SINGLE_SKIN_PRICE) return null;
+  const stickersRaw = Array.isArray(it.stickers) ? it.stickers.slice(0, 4) : [];
+  const stickers = stickersRaw
+    .filter(s => s && typeof s === 'object')
+    .map(s => ({
+      id: cleanStr(s.id || s.skinId, 80),
+      name: cleanStr(s.name, 64),
+      fullName: cleanStr(s.fullName, 110),
+      price: Math.max(0, Math.min(MAX_SINGLE_SKIN_PRICE, +(Number(s.price) || 0).toFixed(2)))
+    }));
+  const srcType = ['upgrade', 'market', 'case'].includes(it.sourceType) ? it.sourceType : 'case';
   return {
     uid: cleanStr(it.uid, 48),
     skinId: cleanStr(it.skinId, 80),
@@ -177,7 +189,9 @@ function sanitizeInvItem(it) {
     wearName: cleanStr(it.wearName, 24) || 'Field-Tested',
     floatVal: Math.max(0, Math.min(1, Number(it.floatVal) || 0.15)),
     statTrak: Boolean(it.statTrak),
-    sourceType: it.sourceType === 'upgrade' ? 'upgrade' : 'case',
+    isSticker: Boolean(it.isSticker),
+    stickers,
+    sourceType: srcType,
     caseName: cleanStr(it.caseName, 48) || 'Кейс',
     upgradeMult: it.upgradeMult ? cleanStr(it.upgradeMult, 12) : '',
     timestamp: Number(it.timestamp) || Date.now()
@@ -227,6 +241,7 @@ function sanitizeAccountPayload(body) {
       },
       bestDrop: sanitizeInvItem(statsIn.bestDrop)
     },
+    adminUpdatedAt: Number(body.adminUpdatedAt) || 0,
     updatedAt: Date.now()
   };
 }
@@ -350,7 +365,8 @@ export default async function handler(req, res) {
           token = genAuthToken();
           await redisCmd(['HSET', TOKENS_HASH_KEY, playerId, token]);
         }
-        return res.status(200).json({ ok: true, configured: true, account, authToken: token });
+        const isP = Number(await redisCmd(['SISMEMBER', PARTNERS_SET_KEY, playerId]).catch(() => 0)) === 1;
+        return res.status(200).json({ ok: true, configured: true, account, authToken: token, partnerBoost: isP });
       }
 
       // Public/ID read: strip secret syncCode unless caller proves ownership with X-Auth-Token
@@ -362,7 +378,8 @@ export default async function handler(req, res) {
         delete safePublic.syncCode;
         return res.status(200).json({ ok: true, configured: true, account: safePublic });
       }
-      return res.status(200).json({ ok: true, configured: true, account });
+      const isPartnerOwner = Number(await redisCmd(['SISMEMBER', PARTNERS_SET_KEY, playerId]).catch(() => 0)) === 1;
+      return res.status(200).json({ ok: true, configured: true, account, partnerBoost: isPartnerOwner });
     }
 
     if (req.method === 'POST') {
@@ -406,6 +423,23 @@ export default async function handler(req, res) {
         await redisCmd(['HSET', TOKENS_HASH_KEY, incoming.playerId, storedToken]);
       }
 
+      const banReason = await redisCmd(['HGET', BANNED_ACC_HASH, incoming.playerId]).catch(() => null);
+      if (banReason) {
+        return res.status(403).json({ ok: false, configured: true, accountBanned: true, error: `Аккаунт заблокирован: ${banReason}` });
+      }
+      const isPartnerPost = Number(await redisCmd(['SISMEMBER', PARTNERS_SET_KEY, incoming.playerId]).catch(() => 0)) === 1;
+
+      if (existing && Number(existing.adminUpdatedAt || 0) > Number(incoming.adminUpdatedAt || 0)) {
+        return res.status(200).json({
+          ok: true,
+          configured: true,
+          restored: true,
+          account: existing,
+          authToken: issuedToken || undefined,
+          partnerBoost: isPartnerPost
+        });
+      }
+
       // Anti-reset guard: never overwrite rich cloud account with fresh starter state
       if (existing && isFreshStarterAccount(incoming) && !isFreshStarterAccount(existing) && !body.forceOverwrite) {
         return res.status(200).json({
@@ -413,14 +447,15 @@ export default async function handler(req, res) {
           configured: true,
           restored: true,
           account: existing,
-          authToken: issuedToken || undefined
+          authToken: issuedToken || undefined,
+          partnerBoost: isPartnerPost
         });
       }
 
       // Server-side anti-cheat delta check
       const cheatReason = detectSuspiciousJump(existing, incoming);
       if (cheatReason) {
-        await recordIpStrike(clientIp, cheatReason, 2, 7200);
+        // no IP ban on gameplay check
         return res.status(403).json({
           ok: false,
           configured: true,
@@ -440,7 +475,8 @@ export default async function handler(req, res) {
         configured: true,
         savedAt: incoming.updatedAt,
         syncCode: incoming.syncCode,
-        authToken: issuedToken || undefined
+        authToken: issuedToken || undefined,
+        partnerBoost: isPartnerPost
       });
     }
 

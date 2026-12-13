@@ -15,6 +15,10 @@ const HASH_KEY = 'voidcase:profiles:hash:v6';
 const DROPS_KEY = 'voidcase:livedrops:list:v6';
 const CHAT_KEY = 'voidcase:chat:list:v1';
 const CHAT_TYPING_KEY = 'voidcase:chat:typing:v1';
+const ONLINE_ZSET_KEY = 'voidcase:online:zset:v1';
+const MARKET_HASH_KEY = 'voidcase:market:hash:v1';
+const MARKET_PAYOUTS_HASH_KEY = 'voidcase:market:payouts:hash:v1';
+const CHAT_MUTE_PREFIX = 'voidcase:chatmute:v1:';
 const RL_CHAT_PREFIX = 'voidcase:rl:chat:';
 const RL_CHAT_COOLDOWN = 'voidcase:rl:chatcd:';
 const TOKENS_HASH_KEY = 'voidcase:acctokens:hash:v2';
@@ -199,6 +203,8 @@ export default async function handler(req, res) {
   if (!REDIS_URL || !REDIS_TOKEN) {
     if (reqType === 'drops') return res.status(200).json({ configured: false, drops: [] });
     if (reqType === 'chat') return res.status(200).json({ configured: false, messages: [] });
+    if (reqType === 'online') return res.status(200).json({ configured: false, online: 1 });
+    if (reqType === 'market') return res.status(200).json({ configured: false, listings: [], payouts: [] });
     if (reqType === 'profile') return res.status(200).json({ configured: false, profile: null });
     return res.status(200).json({
       configured: false,
@@ -211,7 +217,192 @@ export default async function handler(req, res) {
     const clientIp = await ipFirewallPrecheck(req, res);
     if (!clientIp) return;
 
-        // === LIVE PLAYER CHAT ENDPOINT (?type=chat) ===
+    // === PLAYER SKIN MARKET / EXCHANGE (?type=market) ===
+    if (reqType === 'market') {
+      if (req.method === 'GET') {
+        const playerId = cleanStr(req.query && req.query.playerId, 64).replace(/[^a-zA-Z0-9_-]/g, '');
+        const rawMap = await redisCmd(['HGETALL', MARKET_HASH_KEY]);
+        const listings = [];
+        if (Array.isArray(rawMap)) {
+          for (let i = 0; i < rawMap.length; i += 2) {
+            try {
+              const parsed = JSON.parse(rawMap[i + 1]);
+              if (parsed && parsed.id && parsed.skin) listings.push(parsed);
+            } catch {}
+          }
+        }
+        listings.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+        let payouts = [];
+        if (playerId) {
+          const rawPay = await redisCmd(['HGET', MARKET_PAYOUTS_HASH_KEY, playerId]);
+          if (rawPay) {
+            try {
+              const arr = JSON.parse(rawPay);
+              if (Array.isArray(arr) && arr.length) {
+                payouts = arr;
+                await redisCmd(['HDEL', MARKET_PAYOUTS_HASH_KEY, playerId]);
+              }
+            } catch {}
+          }
+        }
+        return res.status(200).json({ configured: true, listings: listings.slice(0, 200), payouts });
+      }
+
+      if (req.method === 'POST') {
+        const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+        const action = cleanStr(body.action, 24);
+
+        if (action === 'list') {
+          const sellerId = cleanStr(body.sellerId, 64).replace(/[^a-zA-Z0-9_-]/g, '');
+          const sellerNick = cleanStr(body.sellerNick || 'VoidPlayer', 24) || 'VoidPlayer';
+          const price = Math.round(Number(body.price) || 0);
+          const skin = body.skin && typeof body.skin === 'object' ? body.skin : null;
+          if (!sellerId || !skin || !skin.fullName) {
+            return res.status(400).json({ ok: false, error: 'Некорректные данные скина' });
+          }
+          if (!Number.isFinite(price) || price < 10 || price > 25000000) {
+            return res.status(400).json({ ok: false, error: 'Цена должна быть от 10 ₽ до 25 000 000 ₽' });
+          }
+
+          // Check seller active limit (max 20)
+          const rawMap = await redisCmd(['HGETALL', MARKET_HASH_KEY]);
+          let ownCount = 0;
+          if (Array.isArray(rawMap)) {
+            for (let i = 0; i < rawMap.length; i += 2) {
+              try {
+                const it = JSON.parse(rawMap[i + 1]);
+                if (it && it.sellerId === sellerId) ownCount++;
+              } catch {}
+            }
+          }
+          if (ownCount >= 20) {
+            return res.status(400).json({ ok: false, error: 'Максимум 20 активных лотов на бирже' });
+          }
+
+          const stickersClean = Array.isArray(skin.stickers)
+            ? skin.stickers.slice(0, 4).filter(s => s && typeof s === 'object').map(s => ({
+                id: cleanStr(s.id || s.skinId, 80),
+                name: cleanStr(s.name, 64),
+                fullName: cleanStr(s.fullName, 110),
+                price: Math.max(0, Math.min(25000000, Number(s.price) || 0))
+              }))
+            : [];
+
+          const lotId = 'mkt_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+          const lot = {
+            id: lotId,
+            sellerId,
+            sellerNick,
+            price,
+            createdAt: Date.now(),
+            skin: {
+              uid: cleanStr(skin.uid, 48),
+              skinId: cleanStr(skin.skinId, 80),
+              weapon: cleanStr(skin.weapon, 44),
+              name: cleanStr(skin.name, 56),
+              fullName: cleanStr(skin.fullName, 96),
+              rarity: ['blue', 'purple', 'pink', 'red', 'gold'].includes(skin.rarity) ? skin.rarity : 'blue',
+              price: Math.max(1, Math.min(25000000, Number(skin.price) || 10)),
+              wearCode: cleanStr(skin.wearCode, 6) || 'FT',
+              wearName: cleanStr(skin.wearName, 24) || 'Field-Tested',
+              floatVal: Math.max(0, Math.min(1, Number(skin.floatVal) || 0.15)),
+              statTrak: Boolean(skin.statTrak),
+              isSticker: Boolean(skin.isSticker),
+              stickers: stickersClean,
+              caseName: cleanStr(skin.caseName, 48) || 'Биржа'
+            }
+          };
+
+          await redisCmd(['HSET', MARKET_HASH_KEY, lotId, JSON.stringify(lot)]);
+          return res.status(200).json({ ok: true, lot });
+        }
+
+        if (action === 'buy') {
+          const listingId = cleanStr(body.listingId, 64);
+          const buyerId = cleanStr(body.buyerId, 64).replace(/[^a-zA-Z0-9_-]/g, '');
+          const buyerNick = cleanStr(body.buyerNick || 'Игрок', 24) || 'Игрок';
+          if (!listingId || !buyerId) {
+            return res.status(400).json({ ok: false, error: 'Некорректный запрос' });
+          }
+
+          const rawLot = await redisCmd(['HGET', MARKET_HASH_KEY, listingId]);
+          if (!rawLot) {
+            return res.status(404).json({ ok: false, error: 'Лот уже куплен или снят с продажи' });
+          }
+          let lot = null;
+          try { lot = JSON.parse(rawLot); } catch {}
+          if (!lot || !lot.skin) {
+            return res.status(404).json({ ok: false, error: 'Лот не найден' });
+          }
+          if (lot.sellerId === buyerId) {
+            return res.status(400).json({ ok: false, error: 'Нельзя купить собственный скин' });
+          }
+
+          // Atomic delete prevents double-buy race condition
+          const removed = await redisCmd(['HDEL', MARKET_HASH_KEY, listingId]);
+          if (!removed || Number(removed) < 1) {
+            return res.status(409).json({ ok: false, error: 'Кто-то успел купить этот скин раньше!' });
+          }
+
+          // Queue payout for seller
+          let prevPay = [];
+          try {
+            const rawP = await redisCmd(['HGET', MARKET_PAYOUTS_HASH_KEY, lot.sellerId]);
+            if (rawP) {
+              const parsed = JSON.parse(rawP);
+              if (Array.isArray(parsed)) prevPay = parsed;
+            }
+          } catch {}
+          prevPay.push({
+            amount: lot.price,
+            skinName: lot.skin.fullName,
+            buyerNick,
+            ts: Date.now()
+          });
+          await redisCmd(['HSET', MARKET_PAYOUTS_HASH_KEY, lot.sellerId, JSON.stringify(prevPay.slice(-50))]);
+
+          return res.status(200).json({ ok: true, lot });
+        }
+
+        if (action === 'cancel') {
+          const listingId = cleanStr(body.listingId, 64);
+          const sellerId = cleanStr(body.sellerId, 64).replace(/[^a-zA-Z0-9_-]/g, '');
+          const rawLot = await redisCmd(['HGET', MARKET_HASH_KEY, listingId]);
+          if (!rawLot) return res.status(404).json({ ok: false, error: 'Лот уже продан или удалён' });
+          let lot = null;
+          try { lot = JSON.parse(rawLot); } catch {}
+          if (!lot || lot.sellerId !== sellerId) {
+            return res.status(403).json({ ok: false, error: 'Это не твой лот' });
+          }
+          const removed = await redisCmd(['HDEL', MARKET_HASH_KEY, listingId]);
+          if (!removed || Number(removed) < 1) {
+            return res.status(409).json({ ok: false, error: 'Лот только что купили!' });
+          }
+          return res.status(200).json({ ok: true, lot });
+        }
+
+        return res.status(400).json({ ok: false, error: 'Unknown market action' });
+      }
+      return res.status(405).json({ ok: false, error: 'Method not allowed' });
+    }
+
+    // === REAL LIVE ONLINE COUNTER (?type=online) ===
+    if (reqType === 'online') {
+      const now = Date.now();
+      if (req.method === 'POST') {
+        const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+        const sid = cleanStr(body.playerId || body.sid || clientIp, 64).replace(/[^a-zA-Z0-9_.:-]/g, '');
+        if (sid) {
+          await redisCmd(['ZADD', ONLINE_ZSET_KEY, String(now), sid]);
+        }
+      }
+      await redisCmd(['ZREMRANGEBYSCORE', ONLINE_ZSET_KEY, '0', String(now - 75000)]);
+      const cnt = await redisCmd(['ZCARD', ONLINE_ZSET_KEY]);
+      return res.status(200).json({ configured: true, online: Math.max(1, Number(cnt) || 1) });
+    }
+
+    // === LIVE PLAYER CHAT ENDPOINT (?type=chat) ===
     if (reqType === 'chat') {
       if (req.method === 'GET') {
         const rawList = await redisCmd(['LRANGE', CHAT_KEY, 0, 59]);
@@ -250,6 +441,11 @@ export default async function handler(req, res) {
           return res.status(200).json({ configured: true, ok: true });
         }
 
+        const muteUntil = await redisCmd(['GET', CHAT_MUTE_PREFIX + playerId]).catch(() => null);
+        if (muteUntil && Number(muteUntil) > Date.now()) {
+          const minsLeft = Math.max(1, Math.ceil((Number(muteUntil) - Date.now()) / 60000));
+          return res.status(403).json({ configured: true, error: `Вы замучены в чате ещё на ${minsLeft} мин.` });
+        }
         const rawText = String(body.text || '').replace(/[\r\n]+/g, ' ').replace(/[<>]/g, '').trim().slice(0, 220);
         if (!rawText) {
           return res.status(400).json({ configured: true, error: 'Пустое сообщение' });

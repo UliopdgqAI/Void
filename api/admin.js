@@ -1,14 +1,17 @@
-// Vercel Serverless Function — VOID//CASE Admin Panel & Promo API (v24)
-// Одноразовая активация без настройки переменных в Vercel:
-//   1. Первый и единственный раз вводишь в поле «Промокод»: ACTIVATE-твойкод
-//   2. Сервер атомарно (SET NX) закрепляет админку в Redis и сохраняет SHA-256 хэш твоего кода
-//   3. Повторно ACTIVATE- не сработает уже ни у кого — для остальных это «Промокод не найден»
-//   4. Дальше просто вводишь твойкод в поле «Промокод» → сразу открывается админка
+// Vercel Serverless Function — VOID//CASE Admin Panel & Promo API (v26)
+// Zero npm dependencies — uses native Node 18+ fetch with Upstash / Vercel KV REST API.
+// Одноразовая активация: введи в поле «Промокод» `activate-твойкод` (регистр не важен, работает 1 раз навсегда!)
 
 import crypto from 'node:crypto';
-import { Redis } from '@upstash/redis';
 
-const redis = Redis.fromEnv();
+const REDIS_URL =
+  process.env.KV_REST_API_URL ||
+  process.env.UPSTASH_REDIS_REST_API_URL ||
+  '';
+const REDIS_TOKEN =
+  process.env.KV_REST_API_TOKEN ||
+  process.env.UPSTASH_REDIS_REST_API_TOKEN ||
+  '';
 
 const ENV_ADMIN_SECRET = (process.env.ADMIN_SECRET || '').trim();
 
@@ -23,7 +26,7 @@ const PROMO_USED_PREFIX = 'voidcase:promoused:v1:';
 const CHAT_LIST_KEY = 'voidcase:chat:list:v1';
 const CHAT_MUTE_PREFIX = 'voidcase:chatmute:v1:';
 const ONLINE_ZSET_KEY = 'voidcase:online:zset:v1';
-const BAN_LOG_LIST = 'voidcase:banlog:list:v4';
+const BAN_LOG_LIST = 'voidcase:sec:banlog:v1';
 const IP_BAN_PREFIX = 'voidcase:ban:v4:ip:';
 const IP_STRIKES_PREFIX = 'voidcase:strikes:v4:ip:';
 const ADMIN_LOG_LIST = 'voidcase:admin:log:v1';
@@ -35,6 +38,32 @@ const COOKIE_NAME = 'void_adm_sess';
 const SESSION_TTL_SEC = 3600; // 1 час
 const MAX_ADM_FAILS = 5;
 const ADM_BAN_TTL_SEC = 86400; // 24 часа
+
+async function redisCmd(args) {
+  if (!REDIS_URL || !REDIS_TOKEN) return null;
+  const res = await fetch(REDIS_URL, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${REDIS_TOKEN}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(args)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.error) {
+    throw new Error(data.error || `Redis HTTP ${res.status}`);
+  }
+  return data.result;
+}
+
+function pairsToObject(arr) {
+  const out = {};
+  if (!Array.isArray(arr)) return out;
+  for (let i = 0; i < arr.length; i += 2) {
+    out[String(arr[i])] = arr[i + 1];
+  }
+  return out;
+}
 
 function getClientIp(req) {
   const fwd = req.headers['x-forwarded-for'] || req.headers['x-real-ip'] || '';
@@ -68,7 +97,7 @@ function parseCookies(req) {
     if (idx > 0) {
       const k = part.slice(0, idx).trim();
       const v = part.slice(idx + 1).trim();
-      out[k] = decodeURIComponent(v);
+      try { out[k] = decodeURIComponent(v); } catch { out[k] = v; }
     }
   }
   return out;
@@ -85,7 +114,7 @@ function cleanStr(v, max = 64) {
 }
 
 async function getAdminOwner() {
-  const raw = await redis.get(ADMIN_OWNER_KEY);
+  const raw = await redisCmd(['GET', ADMIN_OWNER_KEY]);
   return parseJson(raw);
 }
 
@@ -144,16 +173,16 @@ async function logAdminAction(action, detail) {
       action: cleanStr(action, 40),
       detail: cleanStr(detail, 200)
     });
-    await redis.lpush(ADMIN_LOG_LIST, entry);
-    await redis.ltrim(ADMIN_LOG_LIST, 0, 79);
+    await redisCmd(['LPUSH', ADMIN_LOG_LIST, entry]);
+    await redisCmd(['LTRIM', ADMIN_LOG_LIST, '0', '79']);
   } catch {}
 }
 
 async function recordAdminFail(ip) {
-  const fails = await redis.incr(ADM_FAIL_PREFIX + ip);
-  if (fails === 1) await redis.expire(ADM_FAIL_PREFIX + ip, 3600);
+  const fails = Number(await redisCmd(['INCR', ADM_FAIL_PREFIX + ip])) || 1;
+  if (fails === 1) await redisCmd(['EXPIRE', ADM_FAIL_PREFIX + ip, '3600']);
   if (fails >= MAX_ADM_FAILS) {
-    await redis.set(ADM_BAN_PREFIX + ip, JSON.stringify({ ip, ts: Date.now(), reason: 'admin_bruteforce' }), { ex: ADM_BAN_TTL_SEC });
+    await redisCmd(['SET', ADM_BAN_PREFIX + ip, JSON.stringify({ ip, ts: Date.now(), reason: 'admin_bruteforce' }), 'EX', String(ADM_BAN_TTL_SEC)]);
     await logAdminAction('adm_ip_ban', `Заблокирован IP ${ip} на 24ч (${fails} неверных попыток)`);
     return true;
   }
@@ -396,28 +425,35 @@ export default async function handler(req, res) {
   res.setHeader('X-Robots-Tag', 'noindex, nofollow');
 
   if (req.method === 'OPTIONS') return res.status(200).end();
+  if (!REDIS_URL || !REDIS_TOKEN) {
+    return res.status(503).json({ ok: false, error: 'База Redis не подключена в Vercel' });
+  }
 
   const clientIp = getClientIp(req);
   const uaHash = getUaHash(req);
-  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  let body = {};
+  try {
+    body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body && typeof req.body === 'object' ? req.body : {});
+  } catch { body = {}; }
   const action = cleanStr(body.action || '', 40);
 
   try {
     let owner = await getAdminOwner();
 
     // 1. Поле «Промокод» на сайте:
-    //    a) ОДНОРАЗОВАЯ активация: ACTIVATE-<твой_секретный_код> (срабатывает ровно 1 раз навсегда!)
-    //    b) Дальнейший вход: просто вводишь <твой_секретный_код> в поле «Промокод»
-    //    c) Всё остальное — обычные промокоды для игроков
+    //    a) Одноразовая активация: activate-<твой_код> (регистр activate- не важен, работает 1 раз навсегда)
+    //    b) Вход по уже активированному коду
+    //    c) Обычный промокод игрока
     if (req.method === 'POST' && action === 'redeem_promo') {
       const rawInput = String(body.code || '').trim();
       const playerId = cleanStr(body.playerId, 64);
-      const admBanned = await redis.get(ADM_BAN_PREFIX + clientIp);
+      const admBanned = await redisCmd(['GET', ADM_BAN_PREFIX + clientIp]);
 
-      // (a) Одноразовая активация админки (работает только если админ ещё не активирован)
-      if (!admBanned && !owner && rawInput.startsWith('ACTIVATE-')) {
-        const chosenSecret = rawInput.slice('ACTIVATE-'.length).trim();
-        if (chosenSecret.length >= 4 && chosenSecret.length <= 64) {
+      // (a) Одноразовая активация (регистронезависимо: activate-... или ACTIVATE-...)
+      const actMatch = rawInput.match(/^activate-(.+)$/i);
+      if (!admBanned && !owner && actMatch) {
+        const chosenSecret = actMatch[1].trim();
+        if (chosenSecret.length >= 3 && chosenSecret.length <= 64) {
           const hashSalt = crypto.randomBytes(16).toString('hex');
           const signingSalt = crypto.randomBytes(24).toString('hex');
           const newOwner = {
@@ -427,7 +463,7 @@ export default async function handler(req, res) {
             secretHash: sha256Hex(chosenSecret + ':' + hashSalt),
             claimedAt: Date.now()
           };
-          const claimed = await redis.set(ADMIN_OWNER_KEY, JSON.stringify(newOwner), { nx: true });
+          const claimed = await redisCmd(['SET', ADMIN_OWNER_KEY, JSON.stringify(newOwner), 'NX']);
           if (claimed === 'OK') {
             owner = newOwner;
             const token = signSession(clientIp, uaHash, signingSalt);
@@ -440,7 +476,7 @@ export default async function handler(req, res) {
 
       // (b) Вход по уже активированному секретному коду
       if (!admBanned && rawInput && verifySecretCode(rawInput, owner)) {
-        await redis.del(ADM_FAIL_PREFIX + clientIp);
+        await redisCmd(['DEL', ADM_FAIL_PREFIX + clientIp]);
         const signingSecret = getSigningSecret(owner);
         const token = signSession(clientIp, uaHash, signingSecret);
         setSessionCookie(res, token);
@@ -451,23 +487,23 @@ export default async function handler(req, res) {
       // (c) Обычный промокод игрока
       const authToken = cleanStr(req.headers['x-auth-token'] || body.authToken || '', 128);
       const code = cleanStr(rawInput, 24).toUpperCase().replace(/[^A-Z0-9_-]/g, '');
-      if (!playerId || !code) return res.status(400).json({ ok: false, error: 'Укажи промокод' });
+      if (!playerId || !code) return res.status(400).json({ ok: false, error: 'Промокод не найден' });
 
-      const storedToken = await redis.hget(ACCOUNT_TOKEN_HASH_KEY, playerId);
+      const storedToken = await redisCmd(['HGET', ACCOUNT_TOKEN_HASH_KEY, playerId]);
       if (storedToken && authToken && String(storedToken) !== authToken) {
         return res.status(403).json({ ok: false, error: 'Недействительная сессия аккаунта' });
       }
 
-      const rawPromo = await redis.hget(PROMOS_HASH_KEY, code);
+      const rawPromo = await redisCmd(['HGET', PROMOS_HASH_KEY, code]);
       const promo = parseJson(rawPromo);
       if (!promo) return res.status(404).json({ ok: false, error: 'Промокод не найден' });
       if (promo.used >= promo.maxUses) return res.status(400).json({ ok: false, error: 'Лимит активаций исчерпан' });
 
       const usedKey = PROMO_USED_PREFIX + code;
-      const already = await redis.sismember(usedKey, playerId);
+      const already = Number(await redisCmd(['SISMEMBER', usedKey, playerId])) || 0;
       if (already) return res.status(400).json({ ok: false, error: 'Ты уже активировал этот промокод' });
 
-      const rawAcc = await redis.hget(ACCOUNTS_HASH_KEY, playerId);
+      const rawAcc = await redisCmd(['HGET', ACCOUNTS_HASH_KEY, playerId]);
       const acc = parseJson(rawAcc);
       if (!acc) return res.status(404).json({ ok: false, error: 'Сначала сохрани аккаунт в облако' });
 
@@ -477,15 +513,15 @@ export default async function handler(req, res) {
       promo.used = Number(promo.used || 0) + 1;
 
       await Promise.all([
-        redis.hset(ACCOUNTS_HASH_KEY, { [playerId]: JSON.stringify(acc) }),
-        redis.hset(PROMOS_HASH_KEY, { [code]: JSON.stringify(promo) }),
-        redis.sadd(usedKey, playerId)
+        redisCmd(['HSET', ACCOUNTS_HASH_KEY, playerId, JSON.stringify(acc)]),
+        redisCmd(['HSET', PROMOS_HASH_KEY, code, JSON.stringify(promo)]),
+        redisCmd(['SADD', usedKey, playerId])
       ]);
       return res.status(200).json({ ok: true, amount: promo.amount, newBalance: acc.balance });
     }
 
     // 2. Проверка IP-бана за брутфорс
-    const admBanned = await redis.get(ADM_BAN_PREFIX + clientIp);
+    const admBanned = await redisCmd(['GET', ADM_BAN_PREFIX + clientIp]);
     if (admBanned) {
       return res.status(403).json({ ok: false, error: 'Доступ временно заблокирован (24 часа).' });
     }
@@ -494,7 +530,7 @@ export default async function handler(req, res) {
     if (req.method === 'POST' && action === 'login') {
       const keyInput = String(body.adminKey || '').trim();
       if (!owner && !ENV_ADMIN_SECRET) {
-        return res.status(403).json({ ok: false, error: 'Сначала активируй админку 1 раз на сайте в поле Промокод' });
+        return res.status(403).json({ ok: false, error: 'Сначала активируй админку 1 раз в поле Промокод (activate-твойкод)' });
       }
       if (!verifySecretCode(keyInput, owner)) {
         await new Promise(r => setTimeout(r, 1200));
@@ -504,7 +540,7 @@ export default async function handler(req, res) {
           error: bannedNow ? 'Слишком много попыток. IP заблокирован на 24 часа.' : 'Неверный секретный код'
         });
       }
-      await redis.del(ADM_FAIL_PREFIX + clientIp);
+      await redisCmd(['DEL', ADM_FAIL_PREFIX + clientIp]);
       const token = signSession(clientIp, uaHash, getSigningSecret(owner));
       setSessionCookie(res, token);
       await logAdminAction('admin_login', `Вход с IP ${clientIp}`);
@@ -533,24 +569,25 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       const now = Date.now();
       const [
-        accountsMap, profilesMap, partnerIds, bannedMap,
-        promosMap, rawChat, rawBanLog, rawAdminLog, onlineCount
+        rawAccs, rawProfs, partnerIds, rawBanned,
+        rawPromos, rawChat, rawBanLog, rawAdminLog, onlineCount
       ] = await Promise.all([
-        redis.hgetall(ACCOUNTS_HASH_KEY),
-        redis.hgetall(PROFILES_HASH_KEY),
-        redis.smembers(PARTNERS_SET_KEY),
-        redis.hgetall(BANNED_ACC_HASH_KEY),
-        redis.hgetall(PROMOS_HASH_KEY),
-        redis.lrange(CHAT_LIST_KEY, 0, 39),
-        redis.lrange(BAN_LOG_LIST, 0, 29),
-        redis.lrange(ADMIN_LOG_LIST, 0, 39),
-        redis.zcount(ONLINE_ZSET_KEY, now - 75000, '+inf')
+        redisCmd(['HGETALL', ACCOUNTS_HASH_KEY]),
+        redisCmd(['HGETALL', PROFILES_HASH_KEY]),
+        redisCmd(['SMEMBERS', PARTNERS_SET_KEY]),
+        redisCmd(['HGETALL', BANNED_ACC_HASH_KEY]),
+        redisCmd(['HGETALL', PROMOS_HASH_KEY]),
+        redisCmd(['LRANGE', CHAT_LIST_KEY, '0', '39']),
+        redisCmd(['LRANGE', BAN_LOG_LIST, '0', '29']),
+        redisCmd(['LRANGE', ADMIN_LOG_LIST, '0', '39']),
+        redisCmd(['ZCOUNT', ONLINE_ZSET_KEY, String(now - 75000), '+inf'])
       ]);
 
       const partnerSet = new Set(Array.isArray(partnerIds) ? partnerIds.map(String) : []);
-      const bannedObj = bannedMap && typeof bannedMap === 'object' ? bannedMap : {};
-      const accObj = accountsMap && typeof accountsMap === 'object' ? accountsMap : {};
-      const profObj = profilesMap && typeof profilesMap === 'object' ? profilesMap : {};
+      const bannedObj = pairsToObject(rawBanned);
+      const accObj = pairsToObject(rawAccs);
+      const profObj = pairsToObject(rawProfs);
+      const promosObj = pairsToObject(rawPromos);
 
       const allIds = new Set([...Object.keys(accObj), ...Object.keys(profObj)]);
       const players = [];
@@ -562,12 +599,12 @@ export default async function handler(req, res) {
         const invValue = inv.reduce((s, x) => s + Number(x?.price || 0), 0) || Number(p?.inventoryValue || 0);
         players.push({
           id,
-          nickname: String(a?.nickname || p?.nickname || 'Player'),
+          nickname: String(a?.profile?.nickname || a?.nickname || p?.nickname || 'Player'),
           balance: Math.round(balance),
           inventoryValue: Math.round(invValue),
           totalWealth: Math.round(balance + invValue),
           invCount: inv.length,
-          casesOpened: Number(a?.stats?.casesOpened ?? p?.casesOpened ?? 0),
+          casesOpened: Number(a?.stats?.opened ?? a?.stats?.casesOpened ?? p?.casesOpened ?? 0),
           isPartner: partnerSet.has(id),
           bannedReason: bannedObj[id] ? String(bannedObj[id]) : '',
           updatedAt: Number(a?.updatedAt || p?.updatedAt || 0)
@@ -576,11 +613,9 @@ export default async function handler(req, res) {
       players.sort((x, y) => y.totalWealth - x.totalWealth);
 
       const promos = [];
-      if (promosMap && typeof promosMap === 'object') {
-        for (const [code, val] of Object.entries(promosMap)) {
-          const pr = parseJson(val);
-          if (pr) promos.push({ code, ...pr });
-        }
+      for (const [code, val] of Object.entries(promosObj)) {
+        const pr = parseJson(val);
+        if (pr) promos.push({ code, ...pr });
       }
 
       return res.status(200).json({
@@ -603,8 +638,8 @@ export default async function handler(req, res) {
     if (req.method === 'POST') {
       if (action === 'change_secret') {
         const newSecret = String(body.newSecret || '').trim();
-        if (newSecret.length < 4 || newSecret.length > 64) {
-          return res.status(400).json({ ok: false, error: 'Код должен быть от 4 до 64 символов' });
+        if (newSecret.length < 3 || newSecret.length > 64) {
+          return res.status(400).json({ ok: false, error: 'Код должен быть от 3 до 64 символов' });
         }
         const hashSalt = crypto.randomBytes(16).toString('hex');
         const signingSalt = (owner && owner.signingSalt) || crypto.randomBytes(24).toString('hex');
@@ -616,7 +651,7 @@ export default async function handler(req, res) {
           claimedAt: (owner && owner.claimedAt) || Date.now(),
           updatedAt: Date.now()
         };
-        await redis.set(ADMIN_OWNER_KEY, JSON.stringify(updated));
+        await redisCmd(['SET', ADMIN_OWNER_KEY, JSON.stringify(updated)]);
         await logAdminAction('change_secret', 'Секретный код администратора изменён');
         return res.status(200).json({ ok: true });
       }
@@ -625,8 +660,8 @@ export default async function handler(req, res) {
         const targetId = cleanStr(body.targetId, 64);
         const enable = Boolean(body.enable);
         if (!targetId) return res.status(400).json({ ok: false, error: 'targetId required' });
-        if (enable) await redis.sadd(PARTNERS_SET_KEY, targetId);
-        else await redis.srem(PARTNERS_SET_KEY, targetId);
+        if (enable) await redisCmd(['SADD', PARTNERS_SET_KEY, targetId]);
+        else await redisCmd(['SREM', PARTNERS_SET_KEY, targetId]);
         await logAdminAction('set_partner', `${targetId} -> ${enable ? 'PARTNER ON (×1.5)' : 'OFF'}`);
         return res.status(200).json({ ok: true, targetId, isPartner: enable });
       }
@@ -637,7 +672,7 @@ export default async function handler(req, res) {
         const mode = body.mode === 'set' ? 'set' : 'add';
         if (!targetId || !Number.isFinite(delta)) return res.status(400).json({ ok: false, error: 'Invalid params' });
 
-        const rawAcc = await redis.hget(ACCOUNTS_HASH_KEY, targetId);
+        const rawAcc = await redisCmd(['HGET', ACCOUNTS_HASH_KEY, targetId]);
         const acc = parseJson(rawAcc);
         if (!acc) return res.status(404).json({ ok: false, error: 'Аккаунт не найден в облаке' });
 
@@ -646,7 +681,7 @@ export default async function handler(req, res) {
         acc.balance = Math.round(next);
         acc.adminUpdatedAt = Date.now();
         acc.updatedAt = Date.now();
-        await redis.hset(ACCOUNTS_HASH_KEY, { [targetId]: JSON.stringify(acc) });
+        await redisCmd(['HSET', ACCOUNTS_HASH_KEY, targetId, JSON.stringify(acc)]);
         await logAdminAction('give_balance', `${targetId}: ${prev} -> ${acc.balance} ₽ (${mode})`);
         return res.status(200).json({ ok: true, balance: acc.balance });
       }
@@ -656,29 +691,33 @@ export default async function handler(req, res) {
         const skin = body.skin && typeof body.skin === 'object' ? body.skin : null;
         if (!targetId || !skin || !skin.fullName) return res.status(400).json({ ok: false, error: 'Invalid skin' });
 
-        const rawAcc = await redis.hget(ACCOUNTS_HASH_KEY, targetId);
+        const rawAcc = await redisCmd(['HGET', ACCOUNTS_HASH_KEY, targetId]);
         const acc = parseJson(rawAcc);
         if (!acc) return res.status(404).json({ ok: false, error: 'Аккаунт не найден в облаке' });
 
         if (!Array.isArray(acc.inventory)) acc.inventory = [];
         const drop = {
           uid: 'adm_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
-          id: cleanStr(skin.id || 'adm_skin', 64),
+          skinId: cleanStr(skin.id || 'adm_skin', 64),
           weapon: cleanStr(skin.weapon || '★ Special', 64),
           name: cleanStr(skin.name || skin.fullName, 80),
           fullName: cleanStr(skin.fullName, 120),
           rarity: cleanStr(skin.rarity || 'gold', 16),
           price: Math.max(1, Math.min(25000000, Number(skin.price || 1000))),
-          image: typeof skin.image === 'string' ? skin.image : '',
           isSticker: Boolean(skin.isSticker),
-          float: 0.0042,
-          wear: 'Factory New',
-          droppedAt: Date.now()
+          stickers: [],
+          wearCode: 'FN',
+          wearName: 'Factory New',
+          floatVal: 0.0042,
+          statTrak: false,
+          sourceType: 'case',
+          caseName: 'Подарок',
+          timestamp: Date.now()
         };
         acc.inventory.unshift(drop);
         acc.adminUpdatedAt = Date.now();
         acc.updatedAt = Date.now();
-        await redis.hset(ACCOUNTS_HASH_KEY, { [targetId]: JSON.stringify(acc) });
+        await redisCmd(['HSET', ACCOUNTS_HASH_KEY, targetId, JSON.stringify(acc)]);
         await logAdminAction('give_skin', `${targetId} <- ${drop.fullName} (${drop.price} ₽)`);
         return res.status(200).json({ ok: true, drop });
       }
@@ -690,12 +729,12 @@ export default async function handler(req, res) {
         if (!targetId) return res.status(400).json({ ok: false, error: 'targetId required' });
         if (ban) {
           await Promise.all([
-            redis.hset(BANNED_ACC_HASH_KEY, { [targetId]: reason }),
-            redis.zrem(WEALTH_ZSET_KEY, targetId),
-            redis.hdel(PROFILES_HASH_KEY, targetId)
+            redisCmd(['HSET', BANNED_ACC_HASH_KEY, targetId, reason]),
+            redisCmd(['ZREM', WEALTH_ZSET_KEY, targetId]),
+            redisCmd(['HDEL', PROFILES_HASH_KEY, targetId])
           ]);
         } else {
-          await redis.hdel(BANNED_ACC_HASH_KEY, targetId);
+          await redisCmd(['HDEL', BANNED_ACC_HASH_KEY, targetId]);
         }
         await logAdminAction('ban_account', `${targetId} -> ${ban ? 'BANNED: ' + reason : 'UNBANNED'}`);
         return res.status(200).json({ ok: true, banned: ban });
@@ -705,29 +744,27 @@ export default async function handler(req, res) {
         const targetId = cleanStr(body.targetId, 64);
         const minutes = Math.max(0, Math.min(43200, Number(body.minutes || 0)));
         if (!targetId) return res.status(400).json({ ok: false, error: 'targetId required' });
-        if (minutes > 0) await redis.set(CHAT_MUTE_PREFIX + targetId, '1', { ex: Math.round(minutes * 60) });
-        else await redis.del(CHAT_MUTE_PREFIX + targetId);
+        if (minutes > 0) await redisCmd(['SET', CHAT_MUTE_PREFIX + targetId, '1', 'EX', String(Math.round(minutes * 60))]);
+        else await redisCmd(['DEL', CHAT_MUTE_PREFIX + targetId]);
         await logAdminAction('mute_chat', `${targetId} -> ${minutes} min`);
         return res.status(200).json({ ok: true, minutes });
       }
 
       if (action === 'delete_chat_msg') {
         if (body.clearAll) {
-          await redis.del(CHAT_LIST_KEY);
+          await redisCmd(['DEL', CHAT_LIST_KEY]);
           await logAdminAction('clear_chat', 'Чат очищен полностью');
           return res.status(200).json({ ok: true });
         }
         const msgId = cleanStr(body.msgId, 64);
-        const raw = await redis.lrange(CHAT_LIST_KEY, 0, 59);
+        const raw = await redisCmd(['LRANGE', CHAT_LIST_KEY, '0', '59']);
         const kept = (Array.isArray(raw) ? raw : []).filter(item => {
           const parsed = parseJson(item);
           return parsed && parsed.id !== msgId;
         });
-        await redis.del(CHAT_LIST_KEY);
-        if (kept.length) {
-          for (let i = kept.length - 1; i >= 0; i--) {
-            await redis.lpush(CHAT_LIST_KEY, typeof kept[i] === 'string' ? kept[i] : JSON.stringify(kept[i]));
-          }
+        await redisCmd(['DEL', CHAT_LIST_KEY]);
+        for (let i = kept.length - 1; i >= 0; i--) {
+          await redisCmd(['LPUSH', CHAT_LIST_KEY, typeof kept[i] === 'string' ? kept[i] : JSON.stringify(kept[i])]);
         }
         await logAdminAction('delete_chat_msg', `Удалено сообщение ${msgId}`);
         return res.status(200).json({ ok: true });
@@ -739,14 +776,17 @@ export default async function handler(req, res) {
         const maxUses = Math.max(1, Math.min(100000, Number(body.maxUses || 10)));
         if (!code) return res.status(400).json({ ok: false, error: 'Укажи код промокода' });
         const promo = { amount: Math.round(amount), maxUses: Math.round(maxUses), used: 0, createdAt: Date.now() };
-        await redis.hset(PROMOS_HASH_KEY, { [code]: JSON.stringify(promo) });
+        await redisCmd(['HSET', PROMOS_HASH_KEY, code, JSON.stringify(promo)]);
         await logAdminAction('create_promo', `${code} (+${promo.amount} ₽, лимит ${promo.maxUses})`);
         return res.status(200).json({ ok: true, code, promo });
       }
 
       if (action === 'delete_promo') {
         const code = cleanStr(body.code, 24).toUpperCase();
-        await Promise.all([redis.hdel(PROMOS_HASH_KEY, code), redis.del(PROMO_USED_PREFIX + code)]);
+        await Promise.all([
+          redisCmd(['HDEL', PROMOS_HASH_KEY, code]),
+          redisCmd(['DEL', PROMO_USED_PREFIX + code])
+        ]);
         await logAdminAction('delete_promo', code);
         return res.status(200).json({ ok: true });
       }
@@ -755,10 +795,10 @@ export default async function handler(req, res) {
         const ip = cleanStr(body.ip, 64);
         if (!ip) return res.status(400).json({ ok: false, error: 'IP required' });
         await Promise.all([
-          redis.del(IP_BAN_PREFIX + ip),
-          redis.del(IP_STRIKES_PREFIX + ip),
-          redis.del(ADM_BAN_PREFIX + ip),
-          redis.del(ADM_FAIL_PREFIX + ip)
+          redisCmd(['DEL', IP_BAN_PREFIX + ip]),
+          redisCmd(['DEL', IP_STRIKES_PREFIX + ip]),
+          redisCmd(['DEL', ADM_BAN_PREFIX + ip]),
+          redisCmd(['DEL', ADM_FAIL_PREFIX + ip])
         ]);
         await logAdminAction('unban_ip', `Разбанен IP ${ip}`);
         return res.status(200).json({ ok: true });
@@ -770,6 +810,6 @@ export default async function handler(req, res) {
     return res.status(405).json({ ok: false, error: 'Method not allowed' });
   } catch (err) {
     console.error('Admin API error:', err);
-    return res.status(500).json({ ok: false, error: 'Ошибка сервера' });
+    return res.status(500).json({ ok: false, error: 'Ошибка сервера: ' + (err?.message || 'unknown') });
   }
 }
