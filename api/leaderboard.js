@@ -154,6 +154,20 @@ function cleanStr(v, maxLen) {
   return String(v || '').replace(/[<>]/g, '').trim().slice(0, maxLen);
 }
 
+async function offloadMediaIfLarge(rawData, prefix = 'ava_m') {
+  if (!rawData || typeof rawData !== 'string') return '';
+  if (rawData.startsWith('/api/leaderboard?type=media&id=')) return rawData;
+  if (rawData.length <= 12000 || !rawData.startsWith('data:image/')) return rawData;
+  try {
+    const hash = crypto.createHash('sha1').update(rawData).digest('hex').slice(0, 18);
+    const mediaId = `${prefix}_${hash}`;
+    await redisCmd(['SET', MEDIA_KEY_PREFIX + mediaId, rawData, 'NX']);
+    return `/api/leaderboard?type=media&id=${mediaId}`;
+  } catch {
+    return rawData;
+  }
+}
+
 function safeAvatar(raw) {
   let avatar = typeof raw === 'string' ? raw.trim() : '';
   if (!avatar || avatar.length > 2900000) return '';
@@ -592,7 +606,8 @@ export default async function handler(req, res) {
 
         const nickname = cleanStr(body.nickname, 22) || 'Player';
         const tag = cleanStr(body.tag, 24) || 'CS2';
-        const avatar = safeAvatar(body.avatar);
+        const avatar = await offloadMediaIfLarge(safeAvatar(body.avatar), 'ava_m');
+      const bannerVal = await offloadMediaIfLarge(safeBanner(body.banner), 'ban_m');
         const wealth = Math.max(0, Math.min(MAX_BALANCE, Math.round(Number(body.wealth) || 0)));
 
         const msg = {
@@ -825,21 +840,38 @@ export default async function handler(req, res) {
       }
 
       const profilesRaw = await redisCmd(['HMGET', HASH_KEY, ...ids]);
-      const players = [];
+      const parsedList = [];
       for (let i = 0; i < ids.length; i++) {
         const id = ids[i];
         let profile = null;
         try {
           profile = profilesRaw && profilesRaw[i] ? JSON.parse(profilesRaw[i]) : null;
         } catch {}
-        if (!profile) continue;
-        players.push({
+        if (profile) parsedList.push({ id, profile });
+      }
+
+      // Auto-offload any legacy inline base64 GIFs (>12KB) to cached /api/leaderboard?type=media&id=... URLs in parallel!
+      const players = await Promise.all(parsedList.map(async ({ id, profile }, idx) => {
+        let ava = profile.avatar || '';
+        let dirty = false;
+        if (ava.length > 12000 && ava.startsWith('data:image/')) {
+          ava = await offloadMediaIfLarge(ava, 'ava_m');
+          profile.avatar = ava;
+          dirty = true;
+        }
+        if (profile.banner && profile.banner.length > 12000 && profile.banner.startsWith('data:image/')) {
+          profile.banner = await offloadMediaIfLarge(profile.banner, 'ban_m');
+          dirty = true;
+        }
+        if (dirty) {
+          redisCmd(['HSET', HASH_KEY, id, JSON.stringify(profile)]).catch(() => {});
+        }
+        return {
           id,
-          rank: players.length + 1,
+          rank: idx + 1,
           nickname: profile.nickname || 'Player',
           tag: profile.tag || 'CS2',
-          avatar: profile.avatar || '',
-          banner: profile.banner || '',
+          avatar: ava,
           frame: profile.frame || 'none',
           nickColor1: profile.nickColor1 || '',
           nickColor2: profile.nickColor2 || '',
@@ -850,16 +882,14 @@ export default async function handler(req, res) {
           opened: Number(profile.opened) || 0,
           upgradesTotal: Number(profile.upgradesTotal) || 0,
           upgradesWon: Number(profile.upgradesWon) || 0,
-          spent: Math.round(Number(profile.spent) || 0),
-          won: Math.round(Number(profile.won) || 0),
-          joinedAt: Number(profile.joinedAt) || Date.now(),
-          byRarity: profile.byRarity || null,
-          bestDrop: profile.bestDrop || null,
-          topSkins: Array.isArray(profile.topSkins) ? profile.topSkins.slice(0, 12) : [],
-          recentDrops: Array.isArray(profile.recentDrops) ? profile.recentDrops.slice(0, 12) : [],
+          bestDrop: profile.bestDrop ? {
+            fullName: profile.bestDrop.fullName,
+            rarity: profile.bestDrop.rarity,
+            price: profile.bestDrop.price
+          } : null,
           updatedAt: profile.updatedAt || Date.now()
-        });
-      }
+        };
+      }));
 
       return res.status(200).json({ configured: true, players });
     }
@@ -913,7 +943,7 @@ export default async function handler(req, res) {
         nickname,
         tag,
         avatar,
-        banner: safeBanner(body.banner),
+        banner: bannerVal,
         frame: cleanStr(body.frame || 'none', 24) || 'none',
         nickColor1: safeHex(body.nickColor1),
         nickColor2: safeHex(body.nickColor2),
