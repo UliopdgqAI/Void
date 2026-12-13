@@ -15,8 +15,8 @@ const ACCOUNTS_HASH_KEY = 'voidcase:accounts:hash:v1';
 const SYNCCODES_HASH_KEY = 'voidcase:synccodes:hash:v1';
 const TOKENS_HASH_KEY = 'voidcase:acctokens:hash:v2';
 const RATELIMIT_PREFIX = 'voidcase:rl:acc:';
-const BAN_IP_PREFIX = 'voidcase:ban:v2:ip:';
-const STRIKE_IP_PREFIX = 'voidcase:strikes:v2:ip:';
+const BAN_IP_PREFIX = 'voidcase:ban:v3:ip:';
+const STRIKE_IP_PREFIX = 'voidcase:strikes:v3:ip:';
 const RL_IP10_PREFIX = 'voidcase:rl:ip10:';
 const RL_IP60_PREFIX = 'voidcase:rl:ip60:';
 const BANLOG_KEY = 'voidcase:sec:banlog:v1';
@@ -77,14 +77,14 @@ async function ipFirewallPrecheck(req, res) {
     // 4. Sliding-burst IP rate limits (10s burst & 60s sustained)
     const c10 = await redisCmd(['INCR', RL_IP10_PREFIX + ip]);
     if (Number(c10) === 1) await redisCmd(['EXPIRE', RL_IP10_PREFIX + ip, '10']);
-    if (Number(c10) > 65) {
-      await recordIpStrike(ip, 'DDoS burst flood (>65 req/10s)', 3, 7200);
+    if (Number(c10) > 240) {
+      await recordIpStrike(ip, 'DDoS burst flood (>240 req/10s)', 3, 7200);
       res.setHeader('Retry-After', '7200');
       res.status(429).json({ ok: false, blocked: true, error: 'IP заблокирован за DDoS-флуд' });
       return null;
     }
-    if (Number(c10) > 35) {
-      await recordIpStrike(ip, 'High burst rate (>35 req/10s)', 1, 3600);
+    if (Number(c10) > 130) {
+      await recordIpStrike(ip, 'High burst rate (>130 req/10s)', 1, 3600);
       res.setHeader('Retry-After', '15');
       res.status(429).json({ ok: false, error: 'Слишком много запросов с вашего IP' });
       return null;
@@ -92,8 +92,8 @@ async function ipFirewallPrecheck(req, res) {
 
     const c60 = await redisCmd(['INCR', RL_IP60_PREFIX + ip]);
     if (Number(c60) === 1) await redisCmd(['EXPIRE', RL_IP60_PREFIX + ip, '60']);
-    if (Number(c60) > 140) {
-      await recordIpStrike(ip, 'Sustained DDoS flood (>140 req/min)', 2, 3600);
+    if (Number(c60) > 550) {
+      await recordIpStrike(ip, 'Sustained DDoS flood (>550 req/min)', 2, 3600);
       res.setHeader('Retry-After', '60');
       res.status(429).json({ ok: false, error: 'Превышен лимит запросов' });
       return null;
