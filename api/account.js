@@ -15,8 +15,8 @@ const ACCOUNTS_HASH_KEY = 'voidcase:accounts:hash:v1';
 const SYNCCODES_HASH_KEY = 'voidcase:synccodes:hash:v1';
 const TOKENS_HASH_KEY = 'voidcase:acctokens:hash:v2';
 const RATELIMIT_PREFIX = 'voidcase:rl:acc:';
-const BAN_IP_PREFIX = 'voidcase:ban:v3:ip:';
-const STRIKE_IP_PREFIX = 'voidcase:strikes:v3:ip:';
+const BAN_IP_PREFIX = 'voidcase:ban:v4:ip:';
+const STRIKE_IP_PREFIX = 'voidcase:strikes:v4:ip:';
 const RL_IP10_PREFIX = 'voidcase:rl:ip10:';
 const RL_IP60_PREFIX = 'voidcase:rl:ip60:';
 const BANLOG_KEY = 'voidcase:sec:banlog:v1';
@@ -51,7 +51,7 @@ async function ipFirewallPrecheck(req, res) {
 
   // 1. Reject oversized payloads before parsing
   const clen = Number(req.headers['content-length'] || 0);
-  if (clen > 220000) {
+  if (clen > 350000) {
     await recordIpStrike(ip, 'Oversized payload flood', 3, 7200);
     res.status(413).json({ ok: false, blocked: true, error: 'Payload too large' });
     return null;
@@ -77,14 +77,14 @@ async function ipFirewallPrecheck(req, res) {
     // 4. Sliding-burst IP rate limits (10s burst & 60s sustained)
     const c10 = await redisCmd(['INCR', RL_IP10_PREFIX + ip]);
     if (Number(c10) === 1) await redisCmd(['EXPIRE', RL_IP10_PREFIX + ip, '10']);
-    if (Number(c10) > 240) {
-      await recordIpStrike(ip, 'DDoS burst flood (>240 req/10s)', 3, 7200);
+    if (Number(c10) > 450) {
+      await recordIpStrike(ip, 'DDoS burst flood (>450 req/10s)', 3, 600);
       res.setHeader('Retry-After', '7200');
       res.status(429).json({ ok: false, blocked: true, error: 'IP заблокирован за DDoS-флуд' });
       return null;
     }
-    if (Number(c10) > 130) {
-      await recordIpStrike(ip, 'High burst rate (>130 req/10s)', 1, 3600);
+    if (Number(c10) > 260) {
+      await recordIpStrike(ip, 'High burst rate (>260 req/10s)', 1, 600);
       res.setHeader('Retry-After', '15');
       res.status(429).json({ ok: false, error: 'Слишком много запросов с вашего IP' });
       return null;
@@ -92,8 +92,8 @@ async function ipFirewallPrecheck(req, res) {
 
     const c60 = await redisCmd(['INCR', RL_IP60_PREFIX + ip]);
     if (Number(c60) === 1) await redisCmd(['EXPIRE', RL_IP60_PREFIX + ip, '60']);
-    if (Number(c60) > 550) {
-      await recordIpStrike(ip, 'Sustained DDoS flood (>550 req/min)', 2, 3600);
+    if (Number(c60) > 1200) {
+      await recordIpStrike(ip, 'Sustained DDoS flood (>1200 req/min)', 2, 600);
       res.setHeader('Retry-After', '60');
       res.status(429).json({ ok: false, error: 'Превышен лимит запросов' });
       return null;
@@ -263,26 +263,22 @@ function detectSuspiciousJump(existing, incoming) {
   const openedDelta = (incoming.stats.opened || 0) - (existing.stats.opened || 0);
   const upgDelta = (incoming.stats.upgradesTotal || 0) - (existing.stats.upgradesTotal || 0);
 
-  // Never allow negative stats rollback to fake deltas
+  // Stale tab check: ignore negative rollback softly (handled as non-cheat)
   if (openedDelta < 0 || upgDelta < 0) {
-    return 'Подмена статистики';
+    return null;
   }
 
-  // If wealth jumped by > 12,000 without ANY case opened or upgrade performed (even accounting for +7500 refill)
-  if (openedDelta === 0 && upgDelta === 0 && wealthDelta > REFILL_AMOUNT + 500) {
+  const prevInvLen = Array.isArray(existing.inventory) ? existing.inventory.length : 0;
+  const nextInvLen = Array.isArray(incoming.inventory) ? incoming.inventory.length : 0;
+  const balDelta = (Number(incoming.balance) || 0) - (Number(existing.balance) || 0);
+
+  // Only flag pure direct balance injection (huge balance jump with ZERO new skins & ZERO cases/upgrades)
+  if (openedDelta === 0 && upgDelta === 0 && nextInvLen >= prevInvLen && balDelta > 150000) {
     return 'Накрутка баланса без игровой активности';
   }
 
-  // Enforce refill cooldown if balance increased without activity
-  if (openedDelta === 0 && upgDelta === 0 && wealthDelta > 500) {
-    const prevRefill = Number(existing.lastRefillAt || 0);
-    if (prevRefill > 0 && (Date.now() - prevRefill) < (REFILL_COOLDOWN_MS - 15000)) {
-      return 'Попытка обхода таймера пополнения';
-    }
-  }
-
   // Hard sanity cap per sync window: max plausible gain per single sync
-  const maxPlausibleGain = REFILL_AMOUNT + openedDelta * 2200000 + upgDelta * 2500000 + 25000;
+  const maxPlausibleGain = REFILL_AMOUNT + Math.max(1, openedDelta) * 2800000 + upgDelta * 3000000 + 250000;
   if (wealthDelta > maxPlausibleGain) {
     return 'Аномальный скачок капитала';
   }
@@ -331,7 +327,7 @@ export default async function handler(req, res) {
       if (isCodeRestore) {
         const mappedId = await redisCmd(['HGET', SYNCCODES_HASH_KEY, code]);
         if (!mappedId) {
-          await recordIpStrike(clientIp, 'SyncCode brute-force probe', 1, 3600);
+          // non-blocking typo
           return res.status(404).json({ ok: false, configured: true, error: 'Код восстановления не найден' });
         }
         playerId = String(mappedId);
