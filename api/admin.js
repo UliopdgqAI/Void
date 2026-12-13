@@ -138,8 +138,8 @@ function verifySecretCode(input, owner) {
 function signSession(ip, uaHash, signingSecret) {
   const exp = Math.floor(Date.now() / 1000) + SESSION_TTL_SEC;
   const nonce = crypto.randomBytes(12).toString('hex');
-  const payload = `${exp}.${ip}.${uaHash}.${nonce}`;
-  const sig = crypto.createHmac('sha256', signingSecret + ':void_sess_v4').update(payload).digest('hex');
+  const payload = `${exp}.${uaHash}.${nonce}`;
+  const sig = crypto.createHmac('sha256', signingSecret + ':void_sess_v5').update(payload).digest('hex');
   return `${payload}.${sig}`;
 }
 
@@ -148,22 +148,22 @@ function verifySession(req, ip, uaHash, signingSecret) {
   const token = parseCookies(req)[COOKIE_NAME];
   if (!token) return false;
   const parts = token.split('.');
-  if (parts.length !== 5) return false;
-  const [expStr, tokIp, tokUa, nonce, sig] = parts;
+  if (parts.length !== 4) return false;
+  const [expStr, tokUa, nonce, sig] = parts;
   const exp = Number(expStr);
   if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return false;
-  if (tokIp !== ip || tokUa !== uaHash) return false;
-  const payload = `${expStr}.${tokIp}.${tokUa}.${nonce}`;
-  const expected = crypto.createHmac('sha256', signingSecret + ':void_sess_v4').update(payload).digest('hex');
+  if (tokUa !== uaHash) return false;
+  const payload = `${expStr}.${tokUa}.${nonce}`;
+  const expected = crypto.createHmac('sha256', signingSecret + ':void_sess_v5').update(payload).digest('hex');
   return timingSafeEqualHex(sig, expected);
 }
 
 function setSessionCookie(res, token) {
-  res.setHeader('Set-Cookie', `${COOKIE_NAME}=${encodeURIComponent(token)}; Path=/api/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=${SESSION_TTL_SEC}`);
+  res.setHeader('Set-Cookie', `${COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_TTL_SEC}`);
 }
 
 function clearSessionCookie(res) {
-  res.setHeader('Set-Cookie', `${COOKIE_NAME}=; Path=/api/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=0`);
+  res.setHeader('Set-Cookie', `${COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`);
 }
 
 async function logAdminAction(action, detail) {
