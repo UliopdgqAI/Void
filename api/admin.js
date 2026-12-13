@@ -447,44 +447,6 @@ export default async function handler(req, res) {
     if (req.method === 'POST' && action === 'redeem_promo') {
       const rawInput = String(body.code || '').trim();
       const playerId = cleanStr(body.playerId, 64);
-      const admBanned = await redisCmd(['GET', ADM_BAN_PREFIX + clientIp]);
-
-      // (a) Одноразовая активация (регистронезависимо: activate-... или ACTIVATE-...)
-      const actMatch = rawInput.match(/^activate-(.+)$/i);
-      if (!admBanned && !owner && actMatch) {
-        const chosenSecret = actMatch[1].trim();
-        if (chosenSecret.length >= 3 && chosenSecret.length <= 64) {
-          const hashSalt = crypto.randomBytes(16).toString('hex');
-          const signingSalt = crypto.randomBytes(24).toString('hex');
-          const newOwner = {
-            ownerPlayerId: playerId || 'owner',
-            hashSalt,
-            signingSalt,
-            secretHash: sha256Hex(chosenSecret + ':' + hashSalt),
-            claimedAt: Date.now()
-          };
-          const claimed = await redisCmd(['SET', ADMIN_OWNER_KEY, JSON.stringify(newOwner), 'NX']);
-          if (claimed === 'OK') {
-            owner = newOwner;
-            const token = signSession(clientIp, uaHash, signingSalt);
-            setSessionCookie(res, token);
-            await logAdminAction('admin_claimed', `Админка активирована (1 раз) игроком ${playerId || 'unknown'} с IP ${clientIp}`);
-            return res.status(200).json({ ok: true, openPanel: '/api/admin' });
-          }
-        }
-      }
-
-      // (b) Вход по уже активированному секретному коду
-      if (!admBanned && rawInput && verifySecretCode(rawInput, owner)) {
-        await redisCmd(['DEL', ADM_FAIL_PREFIX + clientIp]);
-        const signingSecret = getSigningSecret(owner);
-        const token = signSession(clientIp, uaHash, signingSecret);
-        setSessionCookie(res, token);
-        await logAdminAction('admin_login', `Вход по секретному коду с IP ${clientIp}`);
-        return res.status(200).json({ ok: true, openPanel: '/api/admin' });
-      }
-
-      // (c) Обычный промокод игрока
       const authToken = cleanStr(req.headers['x-auth-token'] || body.authToken || '', 128);
       const code = cleanStr(rawInput, 24).toUpperCase().replace(/[^A-Z0-9_-]/g, '');
       if (!playerId || !code) return res.status(400).json({ ok: false, error: 'Промокод не найден' });
@@ -526,12 +488,37 @@ export default async function handler(req, res) {
       return res.status(403).json({ ok: false, error: 'Доступ временно заблокирован (24 часа).' });
     }
 
-    // 3. Вход напрямую на /api/admin
+    // 3. Вход / первая одноразовая активация по секретному коду
     if (req.method === 'POST' && action === 'login') {
       const keyInput = String(body.adminKey || '').trim();
-      if (!owner && !ENV_ADMIN_SECRET) {
-        return res.status(403).json({ ok: false, error: 'Сначала активируй админку 1 раз в поле Промокод (activate-твойкод)' });
+      const playerId = cleanStr(body.playerId || '', 64);
+
+      if (keyInput.length < 3 || keyInput.length > 64) {
+        return res.status(400).json({ ok: false, error: 'Код должен быть от 3 до 64 символов' });
       }
+
+      // Если админ ещё НИ РАЗУ не активирован — первый введённый код становится постоянным кодом навсегда!
+      if (!owner && !ENV_ADMIN_SECRET) {
+        const hashSalt = crypto.randomBytes(16).toString('hex');
+        const signingSalt = crypto.randomBytes(24).toString('hex');
+        const newOwner = {
+          ownerPlayerId: playerId || 'owner',
+          hashSalt,
+          signingSalt,
+          secretHash: sha256Hex(keyInput + ':' + hashSalt),
+          claimedAt: Date.now()
+        };
+        const claimed = await redisCmd(['SET', ADMIN_OWNER_KEY, JSON.stringify(newOwner), 'NX']);
+        if (claimed === 'OK') {
+          owner = newOwner;
+          const token = signSession(clientIp, uaHash, signingSalt);
+          setSessionCookie(res, token);
+          await logAdminAction('admin_claimed', `Админка активирована (1 раз) с IP ${clientIp}`);
+          return res.status(200).json({ ok: true, claimed: true, openPanel: '/api/admin' });
+        }
+        owner = await getAdminOwner();
+      }
+
       if (!verifySecretCode(keyInput, owner)) {
         await new Promise(r => setTimeout(r, 1200));
         const bannedNow = await recordAdminFail(clientIp);
@@ -544,7 +531,7 @@ export default async function handler(req, res) {
       const token = signSession(clientIp, uaHash, getSigningSecret(owner));
       setSessionCookie(res, token);
       await logAdminAction('admin_login', `Вход с IP ${clientIp}`);
-      return res.status(200).json({ ok: true });
+      return res.status(200).json({ ok: true, openPanel: '/api/admin' });
     }
 
     if (req.method === 'POST' && action === 'logout') {
