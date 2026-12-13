@@ -448,7 +448,7 @@ export default async function handler(req, res) {
       const rawInput = String(body.code || '').trim();
       const playerId = cleanStr(body.playerId, 64);
       const authToken = cleanStr(req.headers['x-auth-token'] || body.authToken || '', 128);
-      const code = cleanStr(rawInput, 24).toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+      const code = cleanStr(rawInput, 24).toUpperCase().replace(/[^A-ZА-ЯЁ0-9_-]/g, '');
       if (!playerId || !code) return res.status(400).json({ ok: false, error: 'Промокод не найден' });
 
       const storedToken = await redisCmd(['HGET', ACCOUNT_TOKEN_HASH_KEY, playerId]);
@@ -467,19 +467,26 @@ export default async function handler(req, res) {
 
       const rawAcc = await redisCmd(['HGET', ACCOUNTS_HASH_KEY, playerId]);
       const acc = parseJson(rawAcc);
-      if (!acc) return res.status(404).json({ ok: false, error: 'Сначала сохрани аккаунт в облако' });
-
-      acc.balance = Math.min(1000000000, Math.max(0, Number(acc.balance || 0)) + Number(promo.amount || 0));
-      acc.adminUpdatedAt = Date.now();
-      acc.updatedAt = Date.now();
       promo.used = Number(promo.used || 0) + 1;
+      const nowTs = Date.now();
+
+      if (acc) {
+        acc.balance = Math.min(1000000000, Math.max(0, Number(acc.balance || 0)) + Number(promo.amount || 0));
+        acc.adminUpdatedAt = nowTs;
+        acc.updatedAt = nowTs;
+        await Promise.all([
+          redisCmd(['HSET', ACCOUNTS_HASH_KEY, playerId, JSON.stringify(acc)]),
+          redisCmd(['HSET', PROMOS_HASH_KEY, code, JSON.stringify(promo)]),
+          redisCmd(['SADD', usedKey, playerId])
+        ]);
+        return res.status(200).json({ ok: true, amount: promo.amount, newBalance: acc.balance, adminUpdatedAt: nowTs });
+      }
 
       await Promise.all([
-        redisCmd(['HSET', ACCOUNTS_HASH_KEY, playerId, JSON.stringify(acc)]),
         redisCmd(['HSET', PROMOS_HASH_KEY, code, JSON.stringify(promo)]),
         redisCmd(['SADD', usedKey, playerId])
       ]);
-      return res.status(200).json({ ok: true, amount: promo.amount, newBalance: acc.balance });
+      return res.status(200).json({ ok: true, amount: promo.amount });
     }
 
     // 2. Проверка IP-бана за брутфорс
@@ -758,7 +765,7 @@ export default async function handler(req, res) {
       }
 
       if (action === 'create_promo') {
-        const code = cleanStr(body.code, 24).toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+        const code = cleanStr(body.code, 24).toUpperCase().replace(/[^A-ZА-ЯЁ0-9_-]/g, '');
         const amount = Math.max(100, Math.min(10000000, Number(body.amount || 0)));
         const maxUses = Math.max(1, Math.min(100000, Number(body.maxUses || 10)));
         if (!code) return res.status(400).json({ ok: false, error: 'Укажи код промокода' });
