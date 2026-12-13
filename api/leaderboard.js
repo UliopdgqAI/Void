@@ -13,6 +13,7 @@ const REDIS_TOKEN =
 
 const ZSET_KEY = 'voidcase:wealth:zset:v6';
 const ACCOUNTS_HASH_KEY = 'voidcase:accounts:hash:v1';
+const COSMETICS_HASH_KEY = 'voidcase:cosmetics:hash:v1';
 const MEDIA_KEY_PREFIX = 'voidcase:media:v1:';
 const FX_CACHE_KEY = 'voidcase:fxrates:v1';
 const RL_MEDIA_PREFIX = 'voidcase:rl:media:';
@@ -676,11 +677,30 @@ export default async function handler(req, res) {
         } else {
           await redisCmd(['SET', MEDIA_KEY_PREFIX + mediaId, rawData]);
         }
+        const mediaUrl = `/api/leaderboard?type=media&id=${mediaId}`;
+        if (kind === 'ava' || kind === 'ban') {
+          try {
+            const [cRaw, pRaw] = await Promise.all([
+              redisCmd(['HGET', COSMETICS_HASH_KEY, playerId]).catch(() => null),
+              redisCmd(['HGET', HASH_KEY, playerId]).catch(() => null)
+            ]);
+            const cosm = cRaw ? JSON.parse(cRaw) : {};
+            if (kind === 'ava') cosm.avatar = mediaUrl;
+            else cosm.banner = mediaUrl;
+            await redisCmd(['HSET', COSMETICS_HASH_KEY, playerId, JSON.stringify(cosm)]).catch(() => {});
+            if (pRaw) {
+              const prof = JSON.parse(pRaw);
+              if (kind === 'ava') prof.avatar = mediaUrl;
+              else prof.banner = mediaUrl;
+              await redisCmd(['HSET', HASH_KEY, playerId, JSON.stringify(prof)]).catch(() => {});
+            }
+          } catch {}
+        }
         return res.status(200).json({
           configured: true,
           ok: true,
           id: mediaId,
-          url: `/api/leaderboard?type=media&id=${mediaId}`
+          url: mediaUrl
         });
       }
       return res.status(405).json({ error: 'Method not allowed' });
@@ -839,15 +859,27 @@ export default async function handler(req, res) {
         scores.set(id, score);
       }
 
-      const profilesRaw = await redisCmd(['HMGET', HASH_KEY, ...ids]);
+      const [profilesRaw, cosmeticsRaw] = await Promise.all([
+        redisCmd(['HMGET', HASH_KEY, ...ids]),
+        redisCmd(['HMGET', COSMETICS_HASH_KEY, ...ids]).catch(() => null)
+      ]);
       const parsedList = [];
       for (let i = 0; i < ids.length; i++) {
         const id = ids[i];
         let profile = null;
-        try {
-          profile = profilesRaw && profilesRaw[i] ? JSON.parse(profilesRaw[i]) : null;
-        } catch {}
-        if (profile) parsedList.push({ id, profile });
+        let cosm = null;
+        try { profile = profilesRaw && profilesRaw[i] ? JSON.parse(profilesRaw[i]) : null; } catch {}
+        try { cosm = cosmeticsRaw && cosmeticsRaw[i] ? JSON.parse(cosmeticsRaw[i]) : null; } catch {}
+        if (profile) {
+          if (cosm) {
+            if (cosm.avatar) profile.avatar = cosm.avatar;
+            if (cosm.frame && cosm.frame !== 'none') profile.frame = cosm.frame;
+            if (cosm.nickColor1 !== undefined && cosm.nickColor1) profile.nickColor1 = cosm.nickColor1;
+            if (cosm.nickColor2 !== undefined && cosm.nickColor2) profile.nickColor2 = cosm.nickColor2;
+            if (cosm.nickGradient !== undefined) profile.nickGradient = Boolean(cosm.nickGradient);
+          }
+          parsedList.push({ id, profile });
+        }
       }
 
       // Auto-offload any legacy inline base64 GIFs (>12KB) to cached /api/leaderboard?type=media&id=... URLs in parallel!

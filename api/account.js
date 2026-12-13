@@ -12,6 +12,7 @@ const REDIS_TOKEN =
   '';
 
 const ACCOUNTS_HASH_KEY = 'voidcase:accounts:hash:v1';
+const COSMETICS_HASH_KEY = 'voidcase:cosmetics:hash:v1';
 const SYNCCODES_HASH_KEY = 'voidcase:synccodes:hash:v1';
 const TOKENS_HASH_KEY = 'voidcase:acctokens:hash:v2';
 const PARTNERS_SET_KEY = 'voidcase:partners:set:v1';
@@ -489,6 +490,17 @@ export default async function handler(req, res) {
       }
 
       await redisCmd(['HSET', ACCOUNTS_HASH_KEY, incoming.playerId, JSON.stringify(incoming)]);
+      if (incoming.profile) {
+        const cosm = {
+          avatar: incoming.profile.avatar || '',
+          banner: incoming.profile.banner || '',
+          frame: incoming.profile.frame || 'none',
+          nickColor1: incoming.profile.nickColor1 || '',
+          nickColor2: incoming.profile.nickColor2 || '',
+          nickGradient: Boolean(incoming.profile.nickGradient)
+        };
+        redisCmd(['HSET', COSMETICS_HASH_KEY, incoming.playerId, JSON.stringify(cosm)]).catch(() => {});
+      }
       if (incoming.syncCode) {
         await redisCmd(['HSET', SYNCCODES_HASH_KEY, incoming.syncCode, incoming.playerId]);
       }
