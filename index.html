@@ -825,7 +825,7 @@ html, body {
             <i data-lucide="plus" class="w-3.5 h-3.5"></i>
           </button>
         </div>
-        <div id="online-badge" title="Игроков на сайте прямо сейчас" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-500/12 border border-emerald-400/30 text-emerald-300 text-xs font-mono-num font-bold">
+        <div id="online-badge" title="Игроков на сайте прямо сейчас" class="select-none flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-500/12 border border-emerald-400/30 text-emerald-300 text-xs font-mono-num font-bold">
           <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
           <span id="online-counter-num">1</span>
         </div>
@@ -1697,6 +1697,20 @@ html, body {
           <button id="btn-confirm-market-list" type="button" class="btn-open w-full py-2.5 rounded-xl text-sm font-extrabold text-white cursor-pointer">Выставить на биржу</button>
         </div>
       </div>
+    </div>
+  </div>
+
+
+  <!-- Hidden Gate Modal (opens on 2s hold on online indicator or ?panel) -->
+  <div id="secret-gate-modal" class="fixed inset-0 z-[95] hidden items-center justify-center p-4 bg-black/85 backdrop-blur-md">
+    <div class="glass-panel rounded-2xl w-full max-w-xs p-5 border border-purple-400/40 shadow-2xl space-y-3">
+      <div class="flex items-center justify-between">
+        <span class="text-sm font-extrabold text-white">🔐 Секретный вход</span>
+        <button id="btn-close-gate" type="button" class="w-7 h-7 rounded-lg bg-slate-800 text-slate-300 flex items-center justify-center cursor-pointer">✕</button>
+      </div>
+      <input id="gate-code-input" type="password" maxlength="64" autocomplete="off" placeholder="Введи секретный код..." class="w-full px-3.5 py-2.5 rounded-xl bg-black/75 border border-purple-500/35 focus:border-purple-400 outline-none text-sm text-white" />
+      <button id="btn-gate-submit" type="button" class="btn-open w-full py-2.5 rounded-xl text-sm font-extrabold text-white cursor-pointer">Войти</button>
+      <div id="gate-error" class="text-xs text-rose-400 text-center hidden"></div>
     </div>
   </div>
 
@@ -5639,11 +5653,7 @@ async function redeemPromoCode() {
       showToast(data.error || 'Не удалось активировать промокод', 'error');
       return;
     }
-    if (data.openPanel) {
-      if (inp) inp.value = '';
-      window.location.href = data.openPanel;
-      return;
-    }
+
     state.balance = Number(data.newBalance ?? (state.balance + data.amount));
     saveState();
     updateHeader();
@@ -5668,6 +5678,7 @@ window.addEventListener('DOMContentLoaded', () => {
   initChatEvents();
   initOnlineAndPromoEvents();
   initV25Features();
+  initSecretGateEvents();
   updateHeader();
   renderCasesGrid();
   renderLiveDrops();
@@ -6240,6 +6251,88 @@ function initV25Features() {
   setInterval(() => {
     if (!document.hidden && canCallBackend()) loadMarket(false);
   }, 45000);
+}
+
+// --- HIDDEN 2-SECOND HOLD ACCESS GATE (v27) ---
+function openSecretGate() {
+  const m = document.getElementById('secret-gate-modal');
+  const inp = document.getElementById('gate-code-input');
+  const err = document.getElementById('gate-error');
+  if (!m) return;
+  if (err) { err.textContent = ''; err.classList.add('hidden'); }
+  if (inp) inp.value = '';
+  m.classList.remove('hidden');
+  m.classList.add('flex');
+  if (inp) setTimeout(() => inp.focus(), 60);
+}
+
+function closeSecretGate() {
+  const m = document.getElementById('secret-gate-modal');
+  if (m) { m.classList.add('hidden'); m.classList.remove('flex'); }
+}
+
+async function submitSecretGate() {
+  const inp = document.getElementById('gate-code-input');
+  const err = document.getElementById('gate-error');
+  const btn = document.getElementById('btn-gate-submit');
+  const code = inp ? inp.value.trim() : '';
+  if (code.length < 3) {
+    if (err) { err.textContent = 'Минимум 3 символа'; err.classList.remove('hidden'); }
+    return;
+  }
+  if (btn) btn.disabled = true;
+  if (err) err.classList.add('hidden');
+  try {
+    const res = await fetch('/api/admin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'login', adminKey: code, playerId: state.playerId })
+    });
+    if (res.status === 404) {
+      if (err) { err.textContent = 'Файл api/admin.js не найден на сервере'; err.classList.remove('hidden'); }
+      return;
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      if (err) { err.textContent = data.error || 'Неверный код'; err.classList.remove('hidden'); }
+      return;
+    }
+    closeSecretGate();
+    window.location.href = data.openPanel || '/api/admin';
+  } catch {
+    if (err) { err.textContent = 'Ошибка соединения с сервером'; err.classList.remove('hidden'); }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function initSecretGateEvents() {
+  const badge = document.getElementById('online-badge');
+  let holdTimer = null;
+  const startHold = () => {
+    clearTimeout(holdTimer);
+    holdTimer = setTimeout(() => { openSecretGate(); }, 1800);
+  };
+  const cancelHold = () => { clearTimeout(holdTimer); };
+  if (badge) {
+    badge.addEventListener('touchstart', startHold, { passive: true });
+    badge.addEventListener('touchend', cancelHold);
+    badge.addEventListener('touchcancel', cancelHold);
+    badge.addEventListener('touchmove', cancelHold, { passive: true });
+    badge.addEventListener('mousedown', startHold);
+    badge.addEventListener('mouseup', cancelHold);
+    badge.addEventListener('mouseleave', cancelHold);
+  }
+  const closeBtn = document.getElementById('btn-close-gate');
+  if (closeBtn) closeBtn.addEventListener('click', closeSecretGate);
+  const subBtn = document.getElementById('btn-gate-submit');
+  if (subBtn) subBtn.addEventListener('click', submitSecretGate);
+  const inp = document.getElementById('gate-code-input');
+  if (inp) inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') submitSecretGate(); });
+
+  if (location.search.includes('panel') || location.hash === '#panel') {
+    setTimeout(openSecretGate, 250);
+  }
 }
 
 </script>
