@@ -13,7 +13,7 @@ const REDIS_TOKEN =
 
 const ACCOUNTS_HASH_KEY = 'voidcase:accounts:hash:v1';
 const SYNCCODES_HASH_KEY = 'voidcase:synccodes:hash:v1';
-const TOKENS_HASH_KEY = 'voidcase:acctokens:hash:v1';
+const TOKENS_HASH_KEY = 'voidcase:acctokens:hash:v2';
 const RATELIMIT_PREFIX = 'voidcase:rl:acc:';
 const BAN_IP_PREFIX = 'voidcase:ban:v2:ip:';
 const STRIKE_IP_PREFIX = 'voidcase:strikes:v2:ip:';
@@ -388,9 +388,12 @@ export default async function handler(req, res) {
       const providedToken = cleanStr(body.authToken || req.headers['x-auth-token'], 80);
 
       // Verify ownership if account already has an authToken
+      let issuedToken = null;
       if (storedToken && providedToken !== storedToken) {
-        // Allow seamless migration only if caller proves they know the account's secret syncCode
-        if (!(existing && existing.syncCode && incoming.syncCode && existing.syncCode === incoming.syncCode)) {
+        // Allow seamless recovery if caller proves they know the account's secret syncCode
+        if (existing && existing.syncCode && incoming.syncCode && existing.syncCode === incoming.syncCode) {
+          issuedToken = storedToken;
+        } else {
           return res.status(403).json({
             ok: false,
             configured: true,
@@ -401,7 +404,6 @@ export default async function handler(req, res) {
       }
 
       // Issue authToken for new/migrating accounts
-      let issuedToken = null;
       if (!storedToken) {
         storedToken = genAuthToken();
         issuedToken = storedToken;
