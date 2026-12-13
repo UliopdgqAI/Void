@@ -152,7 +152,7 @@ function cleanStr(v, maxLen) {
 
 function safeAvatar(raw) {
   let avatar = typeof raw === 'string' ? raw.trim() : '';
-  if (!avatar || avatar.length > 48000) return '';
+  if (!avatar || avatar.length > 750000) return '';
   const low = avatar.toLowerCase();
   if (low.includes('<script') || low.includes('javascript:') || low.includes('onerror') || low.includes('onload') || low.includes('foreignobject') || low.includes('onclick')) {
     return '';
@@ -161,6 +161,7 @@ function safeAvatar(raw) {
     !(avatar.startsWith('data:image/webp;base64,') ||
       avatar.startsWith('data:image/png;base64,') ||
       avatar.startsWith('data:image/jpeg;base64,') ||
+      avatar.startsWith('data:image/gif;base64,') ||
       avatar.startsWith('data:image/svg+xml;utf8,'))
   ) {
     return '';
@@ -186,6 +187,31 @@ function sanitizeSkinItem(d) {
     upgradeMult: d.upgradeMult ? cleanStr(d.upgradeMult, 10) : '',
     timestamp: Number(d.timestamp) || Date.now()
   };
+}
+
+
+function safeChatImage(raw) {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (!s || s.length > 420000) return '';
+  const low = s.toLowerCase();
+  if (low.includes('<script') || low.includes('javascript:') || low.includes('onerror') || low.includes('onload')) return '';
+  if (s.startsWith('data:image/gif;base64,') || s.startsWith('data:image/webp;base64,') || s.startsWith('data:image/png;base64,') || s.startsWith('data:image/jpeg;base64,')) return s;
+  return '';
+}
+
+function safeBanner(raw) {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (!s || s.length > 950000) return '';
+  if (/^preset:[a-z0-9_-]{1,32}$/i.test(s)) return s;
+  const low = s.toLowerCase();
+  if (low.includes('<script') || low.includes('javascript:') || low.includes('onerror') || low.includes('onload')) return '';
+  if (s.startsWith('data:image/gif;base64,') || s.startsWith('data:image/webp;base64,') || s.startsWith('data:image/png;base64,') || s.startsWith('data:image/jpeg;base64,')) return s;
+  return '';
+}
+
+function safeHex(v) {
+  const s = String(v || '').trim();
+  return /^#[0-9a-fA-F]{6}$/.test(s) ? s.toLowerCase() : '';
 }
 
 export default async function handler(req, res) {
@@ -411,7 +437,7 @@ export default async function handler(req, res) {
           for (const item of rawList) {
             try {
               const parsed = typeof item === 'string' ? JSON.parse(item) : item;
-              if (parsed && parsed.text) messages.push(parsed);
+              if (parsed && (parsed.text || parsed.image)) messages.push(parsed);
             } catch {}
           }
         }
@@ -447,7 +473,8 @@ export default async function handler(req, res) {
           return res.status(403).json({ configured: true, error: `Вы замучены в чате ещё на ${minsLeft} мин.` });
         }
         const rawText = String(body.text || '').replace(/[\r\n]+/g, ' ').replace(/[<>]/g, '').trim().slice(0, 220);
-        if (!rawText) {
+        const chatImage = safeChatImage(body.image);
+        if (!rawText && !chatImage) {
           return res.status(400).json({ configured: true, error: 'Пустое сообщение' });
         }
 
@@ -472,8 +499,13 @@ export default async function handler(req, res) {
           nickname,
           tag,
           avatar,
+          frame: cleanStr(body.frame || 'none', 24) || 'none',
+          nickColor1: safeHex(body.nickColor1),
+          nickColor2: safeHex(body.nickColor2),
+          nickGradient: Boolean(body.nickGradient),
           wealth,
           text: rawText,
+          image: chatImage || undefined,
           ts: Date.now()
         };
 
@@ -661,6 +693,11 @@ export default async function handler(req, res) {
         nickname,
         tag,
         avatar,
+        banner: safeBanner(body.banner),
+        frame: cleanStr(body.frame || 'none', 24) || 'none',
+        nickColor1: safeHex(body.nickColor1),
+        nickColor2: safeHex(body.nickColor2),
+        nickGradient: Boolean(body.nickGradient),
         balance,
         inventoryValue,
         totalWealth,

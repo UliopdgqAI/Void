@@ -138,7 +138,7 @@ function cleanSyncCode(raw) {
 
 function safeAvatar(raw) {
   let avatar = typeof raw === 'string' ? raw.trim() : '';
-  if (!avatar || avatar.length > 48000) return '';
+  if (!avatar || avatar.length > 750000) return '';
   const low = avatar.toLowerCase();
   // Block SVG XSS vectors (<script>, onload, onerror, javascript:, foreignObject)
   if (
@@ -155,11 +155,28 @@ function safeAvatar(raw) {
     !(avatar.startsWith('data:image/webp;base64,') ||
       avatar.startsWith('data:image/png;base64,') ||
       avatar.startsWith('data:image/jpeg;base64,') ||
+      avatar.startsWith('data:image/gif;base64,') ||
       avatar.startsWith('data:image/svg+xml;utf8,'))
   ) {
     return '';
   }
   return avatar;
+}
+
+
+function safeBanner(raw) {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (!s || s.length > 950000) return '';
+  if (/^preset:[a-z0-9_-]{1,32}$/i.test(s)) return s;
+  const low = s.toLowerCase();
+  if (low.includes('<script') || low.includes('javascript:') || low.includes('onerror') || low.includes('onload')) return '';
+  if (s.startsWith('data:image/gif;base64,') || s.startsWith('data:image/webp;base64,') || s.startsWith('data:image/png;base64,') || s.startsWith('data:image/jpeg;base64,')) return s;
+  return '';
+}
+
+function safeHex(v) {
+  const s = String(v || '').trim();
+  return /^#[0-9a-fA-F]{6}$/.test(s) ? s.toLowerCase() : '';
 }
 
 function sanitizeInvItem(it) {
@@ -222,6 +239,11 @@ function sanitizeAccountPayload(body) {
       nickname: cleanStr(profileIn.nickname || 'VoidPlayer', 22) || 'VoidPlayer',
       tag: cleanStr(profileIn.tag || 'Global Elite', 24) || 'Global Elite',
       avatar: safeAvatar(profileIn.avatar),
+      banner: safeBanner(profileIn.banner),
+      frame: cleanStr(profileIn.frame || 'none', 24) || 'none',
+      nickColor1: safeHex(profileIn.nickColor1),
+      nickColor2: safeHex(profileIn.nickColor2),
+      nickGradient: Boolean(profileIn.nickGradient),
       joinedAt: Number(profileIn.joinedAt) || Date.now()
     },
     inventory,
@@ -453,7 +475,7 @@ export default async function handler(req, res) {
       }
 
       // Server-side anti-cheat delta check
-      const cheatReason = detectSuspiciousJump(existing, incoming);
+      const cheatReason = body.marketBuy ? null : detectSuspiciousJump(existing, incoming);
       if (cheatReason) {
         // no IP ban on gameplay check
         return res.status(403).json({
