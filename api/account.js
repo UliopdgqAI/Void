@@ -17,8 +17,8 @@ const TOKENS_HASH_KEY = 'voidcase:acctokens:hash:v2';
 const PARTNERS_SET_KEY = 'voidcase:partners:set:v1';
 const BANNED_ACC_HASH = 'voidcase:banned_acc:hash:v1';
 const RATELIMIT_PREFIX = 'voidcase:rl:acc:';
-const BAN_IP_PREFIX = 'voidcase:ban:v4:ip:';
-const STRIKE_IP_PREFIX = 'voidcase:strikes:v4:ip:';
+const BAN_IP_PREFIX = 'voidcase:ban:v5:ip:';
+const STRIKE_IP_PREFIX = 'voidcase:strikes:v5:ip:';
 const RL_IP10_PREFIX = 'voidcase:rl:ip10:';
 const RL_IP60_PREFIX = 'voidcase:rl:ip60:';
 const BANLOG_KEY = 'voidcase:sec:banlog:v1';
@@ -53,9 +53,8 @@ async function ipFirewallPrecheck(req, res) {
 
   // 1. Reject oversized payloads before parsing
   const clen = Number(req.headers['content-length'] || 0);
-  if (clen > 350000) {
-    await recordIpStrike(ip, 'Oversized payload flood', 3, 7200);
-    res.status(413).json({ ok: false, blocked: true, error: 'Payload too large' });
+  if (clen > 4200000) {
+    res.status(413).json({ ok: false, error: 'Файл слишком большой (лимит 2 МБ)' });
     return null;
   }
 

@@ -14,6 +14,7 @@ const REDIS_TOKEN =
 const ZSET_KEY = 'voidcase:wealth:zset:v6';
 const ACCOUNTS_HASH_KEY = 'voidcase:accounts:hash:v1';
 const MEDIA_KEY_PREFIX = 'voidcase:media:v1:';
+const FX_CACHE_KEY = 'voidcase:fxrates:v1';
 const RL_MEDIA_PREFIX = 'voidcase:rl:media:';
 const HASH_KEY = 'voidcase:profiles:hash:v6';
 const DROPS_KEY = 'voidcase:livedrops:list:v6';
@@ -30,8 +31,8 @@ const RL_LB_PREFIX = 'voidcase:rl:lb:';
 const RL_DROP_PREFIX = 'voidcase:rl:drop:';
 const MAX_SINGLE_SKIN_PRICE = 25000000;
 const MAX_BALANCE = 1000000000;
-const BAN_IP_PREFIX = 'voidcase:ban:v4:ip:';
-const STRIKE_IP_PREFIX = 'voidcase:strikes:v4:ip:';
+const BAN_IP_PREFIX = 'voidcase:ban:v5:ip:';
+const STRIKE_IP_PREFIX = 'voidcase:strikes:v5:ip:';
 const RL_IP10_PREFIX = 'voidcase:rl:ip10:';
 const RL_IP60_PREFIX = 'voidcase:rl:ip60:';
 const BANLOG_KEY = 'voidcase:sec:banlog:v1';
@@ -65,9 +66,8 @@ async function ipFirewallPrecheck(req, res) {
   if (ip === 'unknown') return ip;
 
   const clen = Number(req.headers['content-length'] || 0);
-  if (clen > 350000) {
-    await recordIpStrike(ip, 'Oversized payload flood', 3, 7200);
-    res.status(413).json({ configured: true, blocked: true, error: 'Payload too large' });
+  if (clen > 4200000) {
+    res.status(413).json({ configured: true, error: 'Файл слишком большой (лимит 2 МБ)' });
     return null;
   }
 
@@ -237,6 +237,96 @@ export default async function handler(req, res) {
   }
 
   const reqType = (req.query && req.query.type) || '';
+
+  // === LIVE CURRENCY & CRYPTO EXCHANGE RATES (?type=rates) ===
+  if (reqType === 'rates') {
+    const fallback = {
+      ok: true,
+      live: false,
+      updatedAt: Date.now(),
+      usdRub: 82.974,
+      usdUah: 45.207,
+      btcUsd: 47698,
+      ethUsd: 1469.14,
+      tonUsd: 0.771,
+      usdtUsd: 1.0,
+      rubPer: {
+        RUB: 1,
+        USD: 82.974,
+        UAH: +(82.974 / 45.207).toFixed(4),
+        USDT: 82.974,
+        TON: +(82.974 * 0.771).toFixed(4),
+        ETH: +(82.974 * 1469.14).toFixed(2),
+        BTC: +(82.974 * 47698).toFixed(2)
+      }
+    };
+    const force = req.query && req.query.force === '1';
+    if (!force && REDIS_URL && REDIS_TOKEN) {
+      try {
+        const cached = await redisCmd(['GET', FX_CACHE_KEY]);
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (parsed && parsed.rubPer && parsed.rubPer.USD) {
+            return res.status(200).json(parsed);
+          }
+        }
+      } catch {}
+    }
+    let usdRub = fallback.usdRub;
+    let usdUah = fallback.usdUah;
+    let btcUsd = fallback.btcUsd;
+    let ethUsd = fallback.ethUsd;
+    let tonUsd = fallback.tonUsd;
+    let usdtUsd = 1.0;
+    let gotLive = false;
+    const fetchJson = async (url) => {
+      const ac = new AbortController();
+      const t = setTimeout(() => ac.abort(), 3800);
+      try {
+        const r = await fetch(url, { signal: ac.signal, headers: { 'Accept': 'application/json' } });
+        if (!r.ok) return null;
+        return await r.json();
+      } catch { return null; } finally { clearTimeout(t); }
+    };
+    const [fiatData, cryptoData] = await Promise.all([
+      fetchJson('https://open.er-api.com/v6/latest/USD'),
+      fetchJson('https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,the-open-network,tether&vs_currencies=usd')
+    ]);
+    if (fiatData && fiatData.rates) {
+      if (Number(fiatData.rates.RUB) > 10) { usdRub = Number(fiatData.rates.RUB); gotLive = true; }
+      if (Number(fiatData.rates.UAH) > 5) { usdUah = Number(fiatData.rates.UAH); gotLive = true; }
+    }
+    if (cryptoData) {
+      if (cryptoData.bitcoin && Number(cryptoData.bitcoin.usd) > 1000) { btcUsd = Number(cryptoData.bitcoin.usd); gotLive = true; }
+      if (cryptoData.ethereum && Number(cryptoData.ethereum.usd) > 100) { ethUsd = Number(cryptoData.ethereum.usd); gotLive = true; }
+      if (cryptoData['the-open-network'] && Number(cryptoData['the-open-network'].usd) > 0.05) { tonUsd = Number(cryptoData['the-open-network'].usd); gotLive = true; }
+      if (cryptoData.tether && Number(cryptoData.tether.usd) > 0.8) { usdtUsd = Number(cryptoData.tether.usd); }
+    }
+    const out = {
+      ok: true,
+      live: gotLive,
+      updatedAt: Date.now(),
+      usdRub: +usdRub.toFixed(3),
+      usdUah: +usdUah.toFixed(3),
+      btcUsd: +btcUsd.toFixed(2),
+      ethUsd: +ethUsd.toFixed(2),
+      tonUsd: +tonUsd.toFixed(4),
+      usdtUsd: +usdtUsd.toFixed(4),
+      rubPer: {
+        RUB: 1,
+        USD: +usdRub.toFixed(4),
+        UAH: +(usdRub / usdUah).toFixed(4),
+        USDT: +(usdRub * usdtUsd).toFixed(4),
+        TON: +(usdRub * tonUsd).toFixed(4),
+        ETH: +(usdRub * ethUsd).toFixed(2),
+        BTC: +(usdRub * btcUsd).toFixed(2)
+      }
+    };
+    if (REDIS_URL && REDIS_TOKEN) {
+      await redisCmd(['SET', FX_CACHE_KEY, JSON.stringify(out), 'EX', '600']).catch(() => {});
+    }
+    return res.status(200).json(out);
+  }
 
   if (!REDIS_URL || !REDIS_TOKEN) {
     if (reqType === 'drops') return res.status(200).json({ configured: false, drops: [] });
