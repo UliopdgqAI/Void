@@ -1023,8 +1023,8 @@ html, body {
                 </defs>
                 <circle cx="134" cy="134" r="126" fill="none" stroke="rgba(192,132,252,0.28)" stroke-width="3" stroke-dasharray="2 63.97" />
                 <circle cx="134" cy="134" r="112" fill="none" stroke="rgba(255,255,255,0.06)" stroke-width="14" />
-                <circle id="upg-win-arc" cx="134" cy="134" r="112" fill="none" stroke="url(#upgGrad)" stroke-width="14" stroke-linecap="round" stroke-dasharray="0 704" transform="rotate(90 134 134)" style="transition: stroke-dasharray 0.32s ease, transform 0.32s ease; filter: drop-shadow(0 0 9px rgba(168,85,247,0.8));" />
-                <circle id="upg-meteor-arc" cx="134" cy="134" r="112" fill="none" stroke="#d946ef" stroke-width="16" stroke-linecap="round" stroke-dasharray="0 704" transform="rotate(90 134 134)" class="opacity-0" style="transition: opacity 0.35s ease; filter: drop-shadow(0 0 14px rgba(217,70,239,0.95));" />
+                <circle id="upg-win-arc" cx="134" cy="134" r="112" fill="none" stroke="url(#upgGrad)" stroke-width="14" stroke-linecap="butt" stroke-dasharray="0 704" transform="rotate(90 134 134)" style="transition: stroke-dasharray 0.32s ease, transform 0.32s ease; filter: drop-shadow(0 0 9px rgba(168,85,247,0.8));" />
+                <circle id="upg-meteor-arc" cx="134" cy="134" r="112" fill="none" stroke="#d946ef" stroke-width="16" stroke-linecap="butt" stroke-dasharray="0 704" transform="rotate(90 134 134)" class="opacity-0" style="transition: opacity 0.35s ease; filter: drop-shadow(0 0 14px rgba(217,70,239,0.95));" />
               </svg>
 
               <!-- Purple Meteor Trigger Square (20% spawn chance at bottom of wheel) -->
@@ -2264,6 +2264,7 @@ async function saveCloudAccount(showFeedback = false) {
       body: JSON.stringify(payload)
     });
     const data = await res.json();
+    if (data && typeof data.partnerBoost === 'boolean') _partnerBoost = data.partnerBoost;
     if (data && data.authToken) {
       state._authToken = data.authToken;
       state._sig = computeStateSignature(state);
@@ -2333,6 +2334,7 @@ async function restoreCloudAccountByCode(rawCode) {
       return;
     }
     state = normalizeLoadedState(data.account);
+    if (typeof data.partnerBoost === 'boolean') _partnerBoost = data.partnerBoost;
     if (data.authToken) state._authToken = data.authToken;
     state._sig = computeStateSignature(state);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -3966,16 +3968,16 @@ function runUpgrade() {
   const isWin = (_rand() * 100) < effectiveChance;
   let rollAngle;
   if (isWin) {
-    const pad = Math.min(2, spanDeg * 0.12);
+    const pad = Math.min(3.5, spanDeg * 0.18);
     if (meteorSpawned && _partnerBoost && _rand() < 0.42) {
-      rollAngle = (180 - meteorSpanDeg / 2 + 2) + _rand() * Math.max(4, meteorSpanDeg - 4);
+      rollAngle = (180 - meteorSpanDeg / 2 + 3) + _rand() * Math.max(3, meteorSpanDeg - 6);
     } else {
-      rollAngle = (winMin + pad) + _rand() * Math.max(2, spanDeg - pad * 2);
+      rollAngle = (winMin + pad) + _rand() * Math.max(1.5, spanDeg - pad * 2);
     }
   } else {
     const loseSpan = 360 - spanDeg;
-    const pad = Math.min(2, loseSpan * 0.12);
-    const offset = pad + _rand() * Math.max(2, loseSpan - pad * 2);
+    const losePad = Math.min(9, loseSpan * 0.22);
+    const offset = losePad + _rand() * Math.max(2, loseSpan - losePad * 2);
     rollAngle = (winMax + offset) % 360;
   }
   const hitMeteor = meteorSpawned && isWin &&
@@ -4110,8 +4112,8 @@ function runMeteorStreakStep(guarantDrop, streakCount) {
   // Visual 50% bottom zone (90..270 deg); partners silently get x1.5 (75%)
   const isStreakWin = _rand() < (_partnerBoost ? 0.75 : 0.50);
   const rollAngle = isStreakWin
-    ? (96 + _rand() * 168)
-    : ((276 + _rand() * 168) % 360);
+    ? (99 + _rand() * 162)
+    : ((280 + _rand() * 160) % 360);
 
   const startAngle = ((upg.currentAngle % 360) + 360) % 360;
   const extraSpins = (state.upgFastMode ? 2 : 4) * 360;
@@ -5642,7 +5644,7 @@ async function redeemPromoCode() {
   if (!rawCode) { showToast('Введи промокод', 'info'); return; }
   if (!canCallBackend()) { showToast('Промокоды работают онлайн на Vercel', 'info'); return; }
   try {
-    await syncAccountToCloud(false);
+    await saveCloudAccount(false);
     const res = await fetch('/api/admin', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Auth-Token': state._authToken || '' },
@@ -5655,6 +5657,7 @@ async function redeemPromoCode() {
     }
 
     state.balance = Number(data.newBalance ?? (state.balance + data.amount));
+    if (data.adminUpdatedAt) state.adminUpdatedAt = Number(data.adminUpdatedAt);
     saveState();
     updateHeader();
     if (inp) inp.value = '';
