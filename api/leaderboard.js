@@ -30,8 +30,8 @@ const RL_CHAT_COOLDOWN = 'voidcase:rl:chatcd:';
 const TOKENS_HASH_KEY = 'voidcase:acctokens:hash:v2';
 const RL_LB_PREFIX = 'voidcase:rl:lb:';
 const RL_DROP_PREFIX = 'voidcase:rl:drop:';
-const MAX_SINGLE_SKIN_PRICE = 25000000;
-const MAX_BALANCE = 1000000000;
+const MAX_SINGLE_SKIN_PRICE = 5000000000;
+const MAX_BALANCE = 100000000000;
 const BAN_IP_PREFIX = 'voidcase:ban:v5:ip:';
 const STRIKE_IP_PREFIX = 'voidcase:strikes:v5:ip:';
 const RL_IP10_PREFIX = 'voidcase:rl:ip10:';
@@ -404,7 +404,7 @@ export default async function handler(req, res) {
           if (!sellerId || !skin || !skin.fullName) {
             return res.status(400).json({ ok: false, error: 'Некорректные данные скина' });
           }
-          if (!Number.isFinite(price) || price < 10 || price > 25000000) {
+          if (!Number.isFinite(price) || price < 10 || price > 500000000) {
             return res.status(400).json({ ok: false, error: 'Цена должна быть от 10 ₽ до 25 000 000 ₽' });
           }
 
@@ -428,7 +428,7 @@ export default async function handler(req, res) {
                 id: cleanStr(s.id || s.skinId, 80),
                 name: cleanStr(s.name, 64),
                 fullName: cleanStr(s.fullName, 110),
-                price: Math.max(0, Math.min(25000000, Number(s.price) || 0))
+                price: Math.max(0, Math.min(500000000, Number(s.price) || 0))
               }))
             : [];
 
@@ -446,7 +446,7 @@ export default async function handler(req, res) {
               name: cleanStr(skin.name, 56),
               fullName: cleanStr(skin.fullName, 96),
               rarity: ['blue', 'purple', 'pink', 'red', 'gold'].includes(skin.rarity) ? skin.rarity : 'blue',
-              price: Math.max(1, Math.min(25000000, Number(skin.price) || 10)),
+              price: Math.max(1, Math.min(500000000, Number(skin.price) || 10)),
               wearCode: cleanStr(skin.wearCode, 6) || 'FT',
               wearName: cleanStr(skin.wearName, 24) || 'Field-Tested',
               floatVal: Math.max(0, Math.min(1, Number(skin.floatVal) || 0.15)),
@@ -548,16 +548,44 @@ export default async function handler(req, res) {
     // === LIVE PLAYER CHAT ENDPOINT (?type=chat) ===
     if (reqType === 'chat') {
       if (req.method === 'GET') {
-        const rawList = await redisCmd(['LRANGE', CHAT_KEY, 0, 59]);
-        const messages = [];
+        let rawList = null;
+        try {
+          rawList = await redisCmd(['LRANGE', CHAT_KEY, 0, 35]);
+        } catch {
+          // Fallback if legacy oversized base64 GIFs blew Upstash's response limit: fetch smaller window & trim
+          try {
+            rawList = await redisCmd(['LRANGE', CHAT_KEY, 0, 12]);
+          } catch {
+            rawList = await redisCmd(['LRANGE', CHAT_KEY, 0, 4]).catch(() => []);
+            await redisCmd(['LTRIM', CHAT_KEY, 0, 12]).catch(() => {});
+          }
+        }
+        const rawParsed = [];
         if (Array.isArray(rawList)) {
-          for (const item of rawList) {
+          for (let idx = 0; idx < rawList.length; idx++) {
+            const item = rawList[idx];
             try {
               const parsed = typeof item === 'string' ? JSON.parse(item) : item;
-              if (parsed && (parsed.text || parsed.image)) messages.push(parsed);
+              if (parsed && (parsed.text || parsed.image)) rawParsed.push({ idx, msg: parsed });
             } catch {}
           }
         }
+        // Offload any oversized legacy base64 avatars/photos AND persist slimmed versions back to Redis!
+        const messages = await Promise.all(rawParsed.map(async ({ idx, msg: m }) => {
+          let dirty = false;
+          if (m.avatar && m.avatar.length > 12000 && m.avatar.startsWith('data:image/')) {
+            m.avatar = await offloadMediaIfLarge(m.avatar, 'ava_m');
+            dirty = true;
+          }
+          if (m.image && m.image.length > 12000 && m.image.startsWith('data:image/')) {
+            m.image = await offloadMediaIfLarge(m.image, 'cht_m');
+            dirty = true;
+          }
+          if (dirty) {
+            redisCmd(['LSET', CHAT_KEY, String(idx), JSON.stringify(m)]).catch(() => {});
+          }
+          return m;
+        }));
         messages.reverse();
         let typing = null;
         try {
@@ -590,7 +618,7 @@ export default async function handler(req, res) {
           return res.status(403).json({ configured: true, error: `Вы замучены в чате ещё на ${minsLeft} мин.` });
         }
         const rawText = String(body.text || '').replace(/[\r\n]+/g, ' ').replace(/[<>]/g, '').trim().slice(0, 220);
-        const chatImage = safeChatImage(body.image);
+        const chatImage = await offloadMediaIfLarge(safeChatImage(body.image), 'cht_m');
         if (!rawText && !chatImage) {
           return res.status(400).json({ configured: true, error: 'Пустое сообщение' });
         }
@@ -810,7 +838,7 @@ export default async function handler(req, res) {
           return res.status(429).json({ configured: true, error: 'Too many drops' });
         }
         const nick = cleanStr(body.nickname, 24) || 'Player';
-        const avatar = safeAvatar(body.avatar);
+        const avatar = await offloadMediaIfLarge(safeAvatar(body.avatar), 'ava_m');
         const pushed = [];
 
         for (const d of incoming) {
@@ -951,7 +979,8 @@ export default async function handler(req, res) {
       const spent = Math.max(0, Math.min(50000000000, Math.round(Number(body.spent) || 0)));
       const won = Math.max(0, Math.min(50000000000, Math.round(Number(body.won) || 0)));
       const joinedAt = Number(body.joinedAt) || Date.now();
-      const avatar = safeAvatar(body.avatar);
+      const avatar = await offloadMediaIfLarge(safeAvatar(body.avatar), 'ava_m');
+      const bannerVal = await offloadMediaIfLarge(safeBanner(body.banner), 'ban_m');
 
       const br = body.byRarity && typeof body.byRarity === 'object' ? body.byRarity : {};
       const byRarity = {
@@ -1008,22 +1037,29 @@ export default async function handler(req, res) {
             const staleRank = await redisCmd(['ZREVRANK', ZSET_KEY, id]);
             return res.status(200).json({ configured: true, stale: true, rank: staleRank !== null && staleRank !== undefined ? Number(staleRank) + 1 : null });
           }
-          if (openedDelta === 0 && upgDelta === 0 && wealthDelta > 350000) {
-            return res.status(403).json({ configured: true, cheatDetected: true, error: 'Античит: накрутка баланса заблокирована' });
-          }
-          const maxGain = 250000 + Math.max(1, openedDelta) * 15000000 + upgDelta * 15000000;
+          // Allow legitimate jumps from Case Battles, 5M Mystery Case (up to 150M drops), Market sales, Promos & Admin grants
+          const maxGain = 500000000 + Math.max(1, openedDelta) * 200000000 + upgDelta * 200000000;
           if (wealthDelta > maxGain) {
-            // no IP ban on gameplay check
             return res.status(403).json({ configured: true, cheatDetected: true, error: 'Античит: аномальный прирост капитала' });
           }
         } catch {}
-      } else if (opened === 0 && upgradesTotal === 0 && totalWealth > 25000) {
-        // no IP ban on gameplay check
-            return res.status(403).json({ configured: true, cheatDetected: true, error: 'Античит: фейковый стартовый баланс' });
+      } else if (opened === 0 && upgradesTotal === 0 && totalWealth > 500000000) {
+        return res.status(403).json({ configured: true, cheatDetected: true, error: 'Античит: фейковый стартовый баланс' });
       }
 
-      await redisCmd(['ZADD', ZSET_KEY, totalWealth, id]);
-      await redisCmd(['HSET', HASH_KEY, id, JSON.stringify(record)]);
+      const cosmRecord = {
+        avatar,
+        banner: bannerVal,
+        frame: record.frame,
+        nickColor1: record.nickColor1,
+        nickColor2: record.nickColor2,
+        nickGradient: record.nickGradient
+      };
+      await Promise.all([
+        redisCmd(['ZADD', ZSET_KEY, totalWealth, id]),
+        redisCmd(['HSET', HASH_KEY, id, JSON.stringify(record)]),
+        redisCmd(['HSET', COSMETICS_HASH_KEY, id, JSON.stringify(cosmRecord)])
+      ]);
       const revRank = await redisCmd(['ZREVRANK', ZSET_KEY, id]);
 
       return res.status(200).json({

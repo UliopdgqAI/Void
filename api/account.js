@@ -105,8 +105,8 @@ async function ipFirewallPrecheck(req, res) {
   return ip;
 }
 
-const MAX_SINGLE_SKIN_PRICE = 25000000;
-const MAX_BALANCE = 1000000000;
+const MAX_SINGLE_SKIN_PRICE = 5000000000;
+const MAX_BALANCE = 100000000000;
 const REFILL_AMOUNT = 7500;
 const REFILL_COOLDOWN_MS = 10 * 60 * 1000;
 
@@ -185,7 +185,8 @@ function sanitizeInvItem(it) {
   if (!it || typeof it !== 'object') return null;
   const rar = ['blue', 'purple', 'pink', 'red', 'gold'].includes(it.rarity) ? it.rarity : 'blue';
   const rawPrice = Number(it.price) || 0;
-  if (!Number.isFinite(rawPrice) || rawPrice < 0 || rawPrice > MAX_SINGLE_SKIN_PRICE) return null;
+  if (!Number.isFinite(rawPrice) || rawPrice < 0) return null;
+  const clampedPrice = Math.min(MAX_SINGLE_SKIN_PRICE, rawPrice);
   const stickersRaw = Array.isArray(it.stickers) ? it.stickers.slice(0, 4) : [];
   const stickers = stickersRaw
     .filter(s => s && typeof s === 'object')
@@ -195,7 +196,7 @@ function sanitizeInvItem(it) {
       fullName: cleanStr(s.fullName, 110),
       price: Math.max(0, Math.min(MAX_SINGLE_SKIN_PRICE, +(Number(s.price) || 0).toFixed(2)))
     }));
-  const srcType = ['upgrade', 'market', 'case'].includes(it.sourceType) ? it.sourceType : 'case';
+  const srcType = ['upgrade', 'market', 'case', 'battle'].includes(it.sourceType) ? it.sourceType : 'case';
   return {
     uid: cleanStr(it.uid, 48),
     skinId: cleanStr(it.skinId, 80),
@@ -203,12 +204,13 @@ function sanitizeInvItem(it) {
     name: cleanStr(it.name, 56),
     fullName: cleanStr(it.fullName, 96),
     rarity: rar,
-    price: +(rawPrice).toFixed(2),
-    wearCode: cleanStr(it.wearCode, 6) || 'FT',
+    price: +(clampedPrice).toFixed(2),
+    wearCode: cleanStr(it.wearCode, 10) || 'FT',
     wearName: cleanStr(it.wearName, 24) || 'Field-Tested',
     floatVal: Math.max(0, Math.min(1, Number(it.floatVal) || 0.15)),
     statTrak: Boolean(it.statTrak),
     isSticker: Boolean(it.isSticker),
+    isCharm: Boolean(it.isCharm),
     stickers,
     sourceType: srcType,
     caseName: cleanStr(it.caseName, 48) || 'Кейс',
@@ -224,8 +226,19 @@ function sanitizeAccountPayload(body) {
   const statsIn = body.stats && typeof body.stats === 'object' ? body.stats : {};
   const byRarIn = statsIn.byRarity && typeof statsIn.byRarity === 'object' ? statsIn.byRarity : {};
 
-  const invRaw = Array.isArray(body.inventory) ? body.inventory.slice(0, 450) : [];
-  const inventory = invRaw.map(sanitizeInvItem).filter(Boolean);
+  const invAll = Array.isArray(body.inventory) ? body.inventory.map(sanitizeInvItem).filter(Boolean) : [];
+  let inventory = invAll;
+  if (invAll.length > 650) {
+    // Keep top 200 most expensive skins guaranteed + newest remaining up to 650
+    const byPrice = [...invAll].sort((a, b) => (b.price || 0) - (a.price || 0));
+    const keepUids = new Set(byPrice.slice(0, 200).map(x => x.uid));
+    const kept = [];
+    for (const it of invAll) {
+      if (keepUids.has(it.uid) || kept.length < 650) kept.push(it);
+      if (kept.length >= 650 && !keepUids.has(it.uid)) continue;
+    }
+    inventory = kept.slice(0, 650);
+  }
 
   const recRaw = Array.isArray(body.recentDrops) ? body.recentDrops.slice(0, 40) : [];
   const recentDrops = recRaw.map(sanitizeInvItem).filter(Boolean);
@@ -286,10 +299,9 @@ function isFreshStarterAccount(acc) {
 
 function detectSuspiciousJump(existing, incoming) {
   if (!existing) {
-    // Brand new account claiming > 50k with 0 cases opened and 0 upgrades -> obvious cheat!
     const opened = incoming.stats.opened || 0;
     const upgs = incoming.stats.upgradesTotal || 0;
-    if (opened === 0 && upgs === 0 && calcWealth(incoming) > 25000) {
+    if (opened === 0 && upgs === 0 && calcWealth(incoming) > 500000000) {
       return 'Невозможный стартовый баланс без открытий';
     }
     return null;
@@ -302,7 +314,6 @@ function detectSuspiciousJump(existing, incoming) {
   const openedDelta = (incoming.stats.opened || 0) - (existing.stats.opened || 0);
   const upgDelta = (incoming.stats.upgradesTotal || 0) - (existing.stats.upgradesTotal || 0);
 
-  // Stale tab check: ignore negative rollback softly (handled as non-cheat)
   if (openedDelta < 0 || upgDelta < 0) {
     return null;
   }
@@ -311,13 +322,13 @@ function detectSuspiciousJump(existing, incoming) {
   const nextInvLen = Array.isArray(incoming.inventory) ? incoming.inventory.length : 0;
   const balDelta = (Number(incoming.balance) || 0) - (Number(existing.balance) || 0);
 
-  // Only flag pure direct balance injection (huge balance jump with ZERO new skins & ZERO cases/upgrades)
-  if (openedDelta === 0 && upgDelta === 0 && nextInvLen >= prevInvLen && balDelta > 150000) {
+  // Allow legitimate Market sales, Battle refunds & Promo codes; only block extreme balance injection
+  if (openedDelta === 0 && upgDelta === 0 && nextInvLen >= prevInvLen && balDelta > 50000000) {
     return 'Накрутка баланса без игровой активности';
   }
 
-  // Hard sanity cap per sync window: max plausible gain per single sync
-  const maxPlausibleGain = REFILL_AMOUNT + Math.max(1, openedDelta) * 15000000 + upgDelta * 15000000 + 250000;
+  // Allow StatTrak FN Collector drops (up to 360M+ per skin), Mystery 5M drops & Case Battle pots!
+  const maxPlausibleGain = REFILL_AMOUNT + 300000000 + Math.max(1, openedDelta) * 400000000 + upgDelta * 400000000;
   if (wealthDelta > maxPlausibleGain) {
     return 'Аномальный скачок капитала';
   }

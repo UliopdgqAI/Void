@@ -56,6 +56,47 @@ async function redisCmd(args) {
   return data.result;
 }
 
+
+async function syncPlayerWealthToLeaderboard(targetId, acc) {
+  try {
+    const inv = Array.isArray(acc.inventory) ? acc.inventory : [];
+    const invVal = inv.reduce((s, it) => s + Math.max(0, Number(it && it.price) || 0), 0);
+    const bal = Math.max(0, Number(acc.balance) || 0);
+    const wealth = Math.round(bal + invVal);
+    let bestDrop = (acc.stats && acc.stats.bestDrop) || null;
+    for (const it of inv) {
+      if (it && Number(it.price || 0) > Number((bestDrop && bestDrop.price) || 0)) {
+        bestDrop = {
+          skinId: it.skinId || it.id || '',
+          weapon: it.weapon || '',
+          name: it.name || it.fullName || '',
+          fullName: it.fullName || '',
+          rarity: it.rarity || 'gold',
+          price: Number(it.price || 0),
+          wearCode: it.wearCode || 'FN'
+        };
+      }
+    }
+    const rawProf = await redisCmd(['HGET', PROFILES_HASH_KEY, targetId]);
+    const prof = parseJson(rawProf) || {
+      id: targetId,
+      nickname: (acc.profile && acc.profile.nickname) || 'VoidPlayer',
+      avatar: (acc.profile && acc.profile.avatar) || '',
+      opened: (acc.stats && acc.stats.opened) || 0
+    };
+    prof.balance = bal;
+    prof.inventoryValue = Math.round(invVal);
+    prof.wealth = wealth;
+    prof.totalWealth = wealth;
+    if (bestDrop) prof.bestDrop = bestDrop;
+    prof.updatedAt = Date.now();
+    await Promise.all([
+      redisCmd(['ZADD', WEALTH_ZSET_KEY, String(wealth), targetId]),
+      redisCmd(['HSET', PROFILES_HASH_KEY, targetId, JSON.stringify(prof)])
+    ]);
+  } catch {}
+}
+
 function pairsToObject(arr) {
   const out = {};
   if (!Array.isArray(arr)) return out;
@@ -406,7 +447,7 @@ function renderLogs(){
 }
 async function togglePartner(){const p=DATA.players.find(x=>x.id===selId);if(!p)return;await api({action:'set_partner',targetId:p.id,enable:!p.isPartner});toast(p.isPartner?'Партнёрка снята':'⭐ Партнёрка ×1.5 выдана!');loadAll();}
 async function modBal(mode){const v=Number(document.getElementById('balAmt').value||0);if(!selId||!Number.isFinite(v))return;const r=await api({action:'give_balance',targetId:selId,delta:v,mode});toast('Баланс: '+fmt(r.balance)+' ₽');loadAll();}
-async function giveCustomSkin(){const n=document.getElementById('skName').value.trim(),pr=Number(document.getElementById('skPrice').value||10000);if(!selId||!n)return;await api({action:'give_skin',targetId:selId,skin:{id:'custom_'+Date.now(),weapon:'★ Special',name:n,fullName:n,rarity:'gold',price:pr,isSticker:n.toLowerCase().includes('holo')}});toast('Предмет выдан');loadAll();}
+async function giveCustomSkin(){const n=document.getElementById('skName').value.trim(),pr=Number(document.getElementById('skPrice').value||10000);if(!selId||!n)return;const parts=n.includes('|')?n.split('|'):['★ Special',n];const w=parts[0].trim(),sn=(parts[1]||n).trim(),isCh=n.toLowerCase().includes('брелок')||n.toLowerCase().includes('charm');await api({action:'give_skin',targetId:selId,skin:{id:'custom_'+Date.now(),weapon:w,name:sn,fullName:n,rarity:'gold',price:pr,isSticker:n.toLowerCase().includes('holo'),isCharm:isCh}});toast('Предмет выдан + Топ обновлён!');loadAll();}
 async function muteSel(){if(!selId)return;await api({action:'mute_chat',targetId:selId,minutes:60});toast('Мут на 60 мин');loadAll();}
 async function banSel(){const p=DATA.players.find(x=>x.id===selId);if(!p)return;await api({action:'ban_account',targetId:p.id,ban:!p.bannedReason,reason:'Заблокирован администратором'});toast(p.bannedReason?'Разбанен':'Забанен');loadAll();}
 async function delMsg(id){await api({action:'delete_chat_msg',msgId:id});toast('Удалено');loadAll();}
@@ -471,7 +512,7 @@ export default async function handler(req, res) {
       const nowTs = Date.now();
 
       if (acc) {
-        acc.balance = Math.min(1000000000, Math.max(0, Number(acc.balance || 0)) + Number(promo.amount || 0));
+        acc.balance = Math.min(10000000000, Math.max(0, Number(acc.balance || 0)) + Number(promo.amount || 0));
         acc.adminUpdatedAt = nowTs;
         acc.updatedAt = nowTs;
         await Promise.all([
@@ -671,11 +712,12 @@ export default async function handler(req, res) {
         if (!acc) return res.status(404).json({ ok: false, error: 'Аккаунт не найден в облаке' });
 
         const prev = Number(acc.balance || 0);
-        const next = Math.max(0, Math.min(1000000000, mode === 'set' ? delta : prev + delta));
+        const next = Math.max(0, Math.min(10000000000, mode === 'set' ? delta : prev + delta));
         acc.balance = Math.round(next);
         acc.adminUpdatedAt = Date.now();
         acc.updatedAt = Date.now();
         await redisCmd(['HSET', ACCOUNTS_HASH_KEY, targetId, JSON.stringify(acc)]);
+        await syncPlayerWealthToLeaderboard(targetId, acc);
         await logAdminAction('give_balance', `${targetId}: ${prev} -> ${acc.balance} ₽ (${mode})`);
         return res.status(200).json({ ok: true, balance: acc.balance });
       }
@@ -697,8 +739,9 @@ export default async function handler(req, res) {
           name: cleanStr(skin.name || skin.fullName, 80),
           fullName: cleanStr(skin.fullName, 120),
           rarity: cleanStr(skin.rarity || 'gold', 16),
-          price: Math.max(1, Math.min(25000000, Number(skin.price || 1000))),
+          price: Math.max(1, Math.min(500000000, Number(skin.price || 1000))),
           isSticker: Boolean(skin.isSticker),
+          isCharm: Boolean(skin.isCharm),
           stickers: [],
           wearCode: 'FN',
           wearName: 'Factory New',
@@ -712,6 +755,7 @@ export default async function handler(req, res) {
         acc.adminUpdatedAt = Date.now();
         acc.updatedAt = Date.now();
         await redisCmd(['HSET', ACCOUNTS_HASH_KEY, targetId, JSON.stringify(acc)]);
+        await syncPlayerWealthToLeaderboard(targetId, acc);
         await logAdminAction('give_skin', `${targetId} <- ${drop.fullName} (${drop.price} ₽)`);
         return res.status(200).json({ ok: true, drop });
       }
