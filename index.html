@@ -931,20 +931,159 @@ html, body { overflow-x: clip; max-width: 100vw; }
 }
 
 
-/* Guaranteed utilities for v42 Battle & Wear Upgrader */
-.z-\[80\]{z-index:80}.z-\[85\]{z-index:85}
-.max-h-\[92vh\]{max-height:92vh}.max-h-\[90vh\]{max-height:90vh}.max-h-\[290px\]{max-height:290px}
-.max-w-\[95px\]{max-width:95px}.min-h-\[32px\]{min-height:32px}
+/* === 3D CS2 STUDIO SKIN INSPECTOR (v44) === */
+.inspect-stage {
+  position: relative;
+  perspective: 1100px;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 50% 42%, rgba(139, 92, 246, 0.22), rgba(7, 5, 16, 0.96) 72%);
+}
+.inspect-stage:active { cursor: grabbing; }
+.inspect-floor-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(168, 85, 247, 0.09) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(168, 85, 247, 0.09) 1px, transparent 1px);
+  background-size: 32px 32px;
+  transform: perspective(500px) rotateX(62deg) translateY(45%);
+  transform-origin: center bottom;
+  opacity: 0.55;
+  pointer-events: none;
+}
+.inspect-rig {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+.inspect-weapon-wrap {
+  position: relative;
+  width: min(84%, 430px);
+  aspect-ratio: 4 / 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-style: preserve-3d;
+}
+.inspect-weapon-canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 22px 26px rgba(0, 0, 0, 0.85));
+  pointer-events: none;
+}
+.inspect-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  mix-blend-mode: screen;
+  opacity: 0.52;
+  transition: opacity 0.2s ease;
+}
+.inspect-stickers-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transform: translateZ(22px);
+  pointer-events: none;
+}
+.inspect-sticker-slot {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.75));
+}
+.inspect-sticker-holo {
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  background: linear-gradient(125deg, rgba(0,245,255,0.45), rgba(236,72,153,0.45), rgba(250,204,21,0.45), rgba(168,85,247,0.45));
+  mix-blend-mode: color-dodge;
+  opacity: 0.55;
+  pointer-events: none;
+}
+.inspect-charm-anchor {
+  position: absolute;
+  right: 17%;
+  top: 48%;
+  transform: translateZ(30px);
+  transform-origin: top center;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.inspect-charm-ring {
+  width: 10px;
+  height: 12px;
+  border: 2px solid #cbd5e1;
+  border-radius: 999px;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.8);
+  margin-bottom: -4px;
+  z-index: 2;
+}
+.inspect-charm-img {
+  width: 50px;
+  height: 50px;
+  object-fit: contain;
+  filter: drop-shadow(0 8px 12px rgba(0,0,0,0.85));
+}
+.float-bar-track {
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(90deg,
+    #10b981 0%, #10b981 7%,
+    #38bdf8 7%, #38bdf8 15%,
+    #eab308 15%, #eab308 38%,
+    #f97316 38%, #f97316 45%,
+    #ef4444 45%, #ef4444 100%
+  );
+  position: relative;
+}
+.float-bar-needle {
+  position: absolute;
+  top: -4px;
+  width: 4px;
+  height: 16px;
+  border-radius: 2px;
+  background: #ffffff;
+  box-shadow: 0 0 8px rgba(255,255,255,0.95);
+  transform: translateX(-50%);
+}
+
+
+/* Guaranteed utilities for v42-v44 Battle, Wear Upgrader & 3D Studio Inspector */
+.z-\[80\]{z-index:80}.z-\[85\]{z-index:85}.z-\[90\]{z-index:90}
+.max-h-\[94vh\]{max-height:94vh}.max-h-\[92vh\]{max-height:92vh}.max-h-\[90vh\]{max-height:90vh}.max-h-\[290px\]{max-height:290px}
+.h-\[260px\]{height:260px}.max-w-\[95px\]{max-width:95px}.min-h-\[32px\]{min-height:32px}
 .border-dashed{border-style:dashed}
+.bg-black\/88{background-color:rgba(0,0,0,.88)}.bg-black\/45{background-color:rgba(0,0,0,.45)}
 .bg-emerald-950\/90{background-color:rgba(2,44,34,.9)}
+.bg-indigo-500\/25{background-color:rgba(99,102,241,.25)}.hover\:bg-indigo-500\/50:hover{background-color:rgba(99,102,241,.5)}
+.border-indigo-400\/35{border-color:rgba(129,140,248,.35)}.text-indigo-100{color:#e0e7ff}
 .bg-cyan-500\/20{background-color:rgba(6,182,212,.2)}.hover\:bg-cyan-500\/30:hover{background-color:rgba(6,182,212,.3)}
 .border-cyan-400\/40{border-color:rgba(34,211,238,.4)}.text-cyan-200{color:#a5f3fc}
 .bg-fuchsia-500\/20{background-color:rgba(217,70,239,.2)}.bg-fuchsia-500\/25{background-color:rgba(217,70,239,.25)}
-.border-fuchsia-400\/35{border-color:rgba(232,121,249,.35)}.border-fuchsia-400\/40{border-color:rgba(232,121,249,.4)}
-.text-fuchsia-200{color:#f5d0fe}.text-fuchsia-300{color:#f0abfc}.text-fuchsia-400{color:#e879f9}
+.bg-fuchsia-600\/30{background-color:rgba(192,38,211,.3)}.hover\:bg-fuchsia-600\/50:hover{background-color:rgba(192,38,211,.5)}
+.border-fuchsia-400\/35{border-color:rgba(232,121,249,.35)}.border-fuchsia-400\/40{border-color:rgba(232,121,249,.4)}.border-fuchsia-400\/50{border-color:rgba(232,121,249,.5)}
+.text-fuchsia-100{color:#fae8ff}.text-fuchsia-200{color:#f5d0fe}.text-fuchsia-300{color:#f0abfc}.text-fuchsia-400{color:#e879f9}
 .bg-emerald-600{background-color:#059669}
-.max-h-40{max-height:10rem}.w-28{width:7rem}.w-32{width:8rem}.w-16{width:4rem}.h-12{height:3rem}
-@media(min-width:640px){.sm\:grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.max-h-40{max-height:10rem}.w-28{width:7rem}.w-32{width:8rem}.w-20{width:5rem}.w-16{width:4rem}.h-12{height:3rem}
+@media(min-width:640px){.sm\:h-\[330px\]{height:330px}.sm\:grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.sm\:grid-cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(min-width:768px){.md\:grid-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(min-width:1024px){.lg\:grid-cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}}
 
@@ -2197,6 +2336,90 @@ html, body { overflow-x: clip; max-width: 100vw; }
         <button id="btn-battle-close-arena" type="button" class="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/15 flex items-center justify-center text-purple-200 cursor-pointer">✕</button>
       </div>
       <div id="battle-arena-body" class="p-3 sm:p-5 overflow-y-auto space-y-4"></div>
+    </div>
+  </div>
+
+
+  <!-- 3D CS2 STUDIO SKIN INSPECTOR MODAL (v44) -->
+  <div id="skin-inspect-modal" class="fixed inset-0 z-[90] hidden items-center justify-center p-2.5 sm:p-4 bg-black/88 backdrop-blur-md">
+    <div class="glass-panel rounded-2xl w-full max-w-3xl max-h-[94vh] flex flex-col border border-purple-400/40 overflow-hidden shadow-2xl">
+      <!-- Top Header -->
+      <div class="flex items-center justify-between gap-2 px-4 py-3 border-b border-purple-500/25 bg-black/60">
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span id="insp-rarity-badge" class="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-purple-600/30 text-purple-200 border border-purple-400/40">COVER</span>
+            <span id="insp-wear-badge" class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white/10 text-white">Прямо с завода</span>
+            <span id="insp-st-badge" class="hidden px-2 py-0.5 rounded-md text-[10px] font-black bg-amber-500/25 text-amber-300 border border-amber-400/40">StatTrak™</span>
+          </div>
+          <h3 id="insp-title" class="text-sm sm:text-base font-extrabold text-white truncate mt-0.5">AK-47 | Case Hardened</h3>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <span id="insp-price" class="font-mono-num text-sm font-black text-emerald-300">0 ₽</span>
+          <button id="btn-close-inspect" type="button" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-purple-100 flex items-center justify-center cursor-pointer">✕</button>
+        </div>
+      </div>
+
+      <!-- 3D Interactive Stage -->
+      <div id="inspect-stage" class="inspect-stage h-[260px] sm:h-[330px] w-full shrink-0">
+        <div class="inspect-floor-grid"></div>
+        <div id="inspect-rarity-glow" class="absolute inset-0 pointer-events-none opacity-40"></div>
+        <div id="inspect-rig" class="inspect-rig">
+          <div class="inspect-weapon-wrap">
+            <canvas id="inspect-wear-canvas" width="520" height="390" class="inspect-weapon-canvas"></canvas>
+            <div id="inspect-sheen" class="inspect-sheen"></div>
+            <div id="inspect-stickers-layer" class="inspect-stickers-layer"></div>
+            <div id="inspect-charm-anchor" class="inspect-charm-anchor hidden">
+              <div class="inspect-charm-ring"></div>
+              <img id="inspect-charm-img" src="" alt="Брелок" class="inspect-charm-img" />
+            </div>
+          </div>
+        </div>
+        <div class="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2 pointer-events-none">
+          <span class="px-2.5 py-1 rounded-lg bg-black/65 border border-white/10 text-[10px] font-semibold text-purple-200/80">👆 Крути пальцем или мышкой</span>
+          <button id="btn-inspect-anim" type="button" class="pointer-events-auto px-3 py-1 rounded-lg bg-purple-600/80 hover:bg-purple-500 border border-purple-300/40 text-[11px] font-extrabold text-white cursor-pointer shadow-lg">▶ Осмотр</button>
+        </div>
+      </div>
+
+      <!-- Controls, Float Bar & Craft Panel -->
+      <div class="p-3.5 sm:p-4 overflow-y-auto space-y-3.5 bg-black/45">
+        <!-- Float Bar + Live Wear Preview Slider -->
+        <div class="rounded-xl bg-black/55 border border-purple-500/20 p-3 space-y-2">
+          <div class="flex items-center justify-between gap-2 text-xs">
+            <span class="text-purple-200/75 font-semibold">Износ (Float): <b id="insp-float-val" class="font-mono-num text-white">0.0000</b></span>
+            <div class="flex items-center gap-2">
+              <span class="text-[10px] text-purple-300/70">Зум:</span>
+              <input id="insp-zoom-slider" type="range" min="1" max="1.65" step="0.05" value="1" class="w-20 accent-purple-500 cursor-pointer" />
+            </div>
+          </div>
+          <div class="float-bar-track">
+            <div id="insp-float-needle" class="float-bar-needle" style="left:5%"></div>
+          </div>
+          <div id="insp-wear-preview-row" class="flex items-center justify-between gap-2 pt-1 text-[11px]">
+            <span class="text-purple-200/65 shrink-0">Тест износа:</span>
+            <input id="insp-float-slider" type="range" min="0.001" max="0.96" step="0.005" value="0.15" class="flex-1 accent-emerald-400 cursor-pointer" />
+            <button id="btn-insp-float-reset" type="button" class="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[10px] font-bold text-purple-100 cursor-pointer">Сброс</button>
+          </div>
+        </div>
+
+        <!-- Attached Stickers & Charm Summary + Craft Actions -->
+        <div id="insp-craft-section" class="space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div id="insp-attached-info" class="text-[11px] text-purple-200/75">Наклейки: 0/4 • Брелок: нет</div>
+            <div id="insp-craft-btns" class="flex flex-wrap items-center gap-1.5">
+              <button id="btn-insp-add-charm" type="button" class="px-3 py-1.5 rounded-xl bg-fuchsia-600/30 hover:bg-fuchsia-600/50 border border-fuchsia-400/40 text-xs font-extrabold text-fuchsia-100 cursor-pointer">🔗 Повесить брелок</button>
+              <button id="btn-insp-rem-charm" type="button" class="hidden px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 text-xs font-bold text-rose-200 cursor-pointer">Снять брелок</button>
+              <button id="btn-insp-add-sticker" type="button" class="px-3 py-1.5 rounded-xl bg-amber-500/25 hover:bg-amber-500/45 border border-amber-400/40 text-xs font-extrabold text-amber-100 cursor-pointer">🎨 Наклеить стикер</button>
+            </div>
+          </div>
+          <div id="insp-picker-box" class="hidden rounded-xl bg-black/70 border border-purple-500/30 p-2.5 space-y-2">
+            <div class="flex items-center justify-between text-xs">
+              <span id="insp-picker-title" class="font-bold text-white">Выбери предмет из инвентаря:</span>
+              <button id="btn-insp-close-picker" type="button" class="text-purple-300 hover:text-white text-xs font-bold cursor-pointer">Скрыть</button>
+            </div>
+            <div id="insp-picker-grid" class="grid grid-cols-2 sm:grid-cols-4 gap-2 max-h-40 overflow-y-auto pr-1"></div>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -5313,9 +5536,10 @@ function renderInventory() {
           </span>
           <span class="text-[10px] font-mono-num text-purple-200/60">${item.floatVal.toFixed(4)}</span>
         </div>
-        <div class="my-2 h-20 sm:h-24 flex items-center justify-center z-10 relative">
-          <img src="${item.image || resolveSkinImageById(item.skinId, item.fullName)}" alt="${item.fullName}" decoding="async" class="max-h-full max-w-full object-contain" />
+        <div data-inspect-uid="${item.uid}" title="3D-осмотр скина" class="my-2 h-20 sm:h-24 flex items-center justify-center z-10 relative cursor-pointer group">
+          <img src="${item.image || getSkinImageById(item.skinId, '', item.fullName, item.name)}" alt="${escapeHtml(item.fullName)}" decoding="async" class="max-h-full max-w-full object-contain group-hover:scale-105 transition-transform" />
           ${renderStickersRowHtml(item.stickers)}
+          ${item.charm ? `<div class="absolute top-0 right-0 w-7 h-7 rounded-lg bg-black/70 border border-fuchsia-400/50 p-0.5 flex items-center justify-center shadow" title="Брелок: ${escapeHtml(item.charm.name || '')}"><img src="${getSkinImageById(item.charm.skinId || item.charm.id, '', item.charm.fullName, item.charm.name)}" class="w-full h-full object-contain" alt="" /></div>` : ''}
         </div>
         <div class="z-10">
           <div class="text-[11px] text-purple-200/60 truncate">${item.weapon}</div>
@@ -5325,6 +5549,7 @@ function renderInventory() {
             <span class="font-mono-num text-xs font-extrabold text-emerald-300">${fmtCurHTML(item.price)}</span>
             <div class="flex items-center gap-1">
               ${isStickerItem(item) ? `<button data-apply-sticker="${item.uid}" title="Наклеить на скин" class="px-1.5 py-1 rounded-lg bg-amber-500/25 hover:bg-amber-500/50 border border-amber-400/35 text-[10px] font-bold text-amber-200 cursor-pointer">🎨</button>` : ''}
+              <button data-inspect-uid="${item.uid}" title="3D-осмотр" class="px-1.5 py-1 rounded-lg bg-indigo-500/25 hover:bg-indigo-500/50 border border-indigo-400/35 text-[10px] font-bold text-indigo-100 cursor-pointer">🔍</button>
               <button data-list-market="${item.uid}" title="На биржу" class="px-1.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/45 border border-emerald-400/30 text-[10px] font-bold text-emerald-200 cursor-pointer">🏪</button>
               <button data-send-upg="${item.uid}" title="В апгрейд" class="px-1.5 py-1 rounded-lg bg-white/10 hover:bg-purple-600/50 text-[10px] font-bold text-purple-200 hover:text-white transition-colors cursor-pointer">⚡</button>
               <button data-sell-uid="${item.uid}" class="px-2 py-1 rounded-lg bg-purple-600/30 hover:bg-purple-600 text-[10px] font-bold text-purple-100 hover:text-white transition-colors cursor-pointer">Продать</button>
@@ -5362,6 +5587,13 @@ function renderInventory() {
 
   grid.querySelectorAll('[data-apply-sticker]').forEach(btn => {
     btn.addEventListener('click', () => openStickerApplyModal(btn.dataset.applySticker));
+  });
+
+  grid.querySelectorAll('[data-inspect-uid]').forEach(el => {
+    el.addEventListener('click', () => {
+      const it = state.inventory.find(x => x.uid === el.dataset.inspectUid);
+      if (it) openSkinInspectModal(it, true);
+    });
   });
 
   grid.querySelectorAll('[data-list-market]').forEach(btn => {
@@ -5949,6 +6181,7 @@ function initEvents() {
     renderUpgrader();
   });
   initBattleEvents();
+  initSkinInspectorEvents();
   document.getElementById('brand-home').addEventListener('click', () => switchTab('cases'));
   document.getElementById('btn-back-cases').addEventListener('click', () => switchTab('cases'));
 
@@ -8427,6 +8660,519 @@ function initBattleEvents() {
       sound.playClick();
       renderBattleCreateModal();
     });
+  });
+}
+
+
+// =========================================================================
+// 3D CS2 STUDIO SKIN INSPECTOR (WEAR SHADER, HOLO STICKERS, SWINGING CHARM) (v44)
+// =========================================================================
+const inspState = {
+  open: false,
+  item: null,
+  editable: false,
+  rotX: 4,
+  rotY: -12,
+  targetRotX: 4,
+  targetRotY: -12,
+  zoom: 1,
+  dragging: false,
+  lastX: 0,
+  lastY: 0,
+  charmAngle: 0,
+  charmVel: 0,
+  prevRotY: -12,
+  animatingSweep: false,
+  sweepStart: 0,
+  rafId: null,
+  previewFloat: null,
+  loadedImg: null
+};
+
+function seededRand(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+function getWearLabelByFloat(f) {
+  if (f < 0.07) return 'Прямо с завода (FN)';
+  if (f < 0.15) return 'Немного поношенное (MW)';
+  if (f < 0.38) return 'После полевых (FT)';
+  if (f < 0.45) return 'Поношенное (WW)';
+  return 'Закалённое в боях (BS)';
+}
+
+function renderInspectWearCanvas(img, floatVal, seedStr) {
+  const canvas = document.getElementById('inspect-wear-canvas');
+  if (!canvas || !img) return;
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width;
+  const H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+
+  // Fit weapon centered with padding
+  const pad = 28;
+  const scale = Math.min((W - pad * 2) / (img.naturalWidth || 160), (H - pad * 2) / (img.naturalHeight || 120));
+  const dw = (img.naturalWidth || 160) * scale;
+  const dh = (img.naturalHeight || 120) * scale;
+  const dx = (W - dw) / 2;
+  const dy = (H - dh) / 2;
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.drawImage(img, dx, dy, dw, dh);
+
+  const f = Math.max(0, Math.min(0.99, Number(floatVal) || 0));
+  if (f > 0.05) {
+    // Clip ALL wear, scratches, chipped paint & patina strictly to the weapon's silhouette!
+    ctx.globalCompositeOperation = 'source-atop';
+
+    // 1. Overall dull/matte darkening & grime as float approaches BS
+    const grimeAlpha = Math.max(0, (f - 0.12) * 0.46);
+    if (grimeAlpha > 0.01) {
+      ctx.fillStyle = `rgba(18, 16, 22, ${grimeAlpha.toFixed(3)})`;
+      ctx.fillRect(dx, dy, dw, dh);
+    }
+
+    // 2. Deterministic realistic metal scratches & chipped paint patches
+    let seed = 2166136261;
+    for (let i = 0; i < seedStr.length; i++) seed = Math.imul(seed ^ seedStr.charCodeAt(i), 16777619);
+    const rng = seededRand(seed);
+
+    const scratchCount = Math.floor(Math.pow(f, 1.35) * 260);
+    for (let i = 0; i < scratchCount; i++) {
+      const x = dx + rng() * dw;
+      const y = dy + rng() * dh;
+      const len = 4 + rng() * (14 + f * 24);
+      const ang = (rng() - 0.5) * 1.1;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+      // Mix of exposed gunmetal silver & dark chipped primer
+      const isMetal = rng() < 0.58;
+      ctx.strokeStyle = isMetal
+        ? `rgba(195, 204, 218, ${(0.18 + f * 0.38).toFixed(2)})`
+        : `rgba(14, 14, 18, ${(0.25 + f * 0.48).toFixed(2)})`;
+      ctx.lineWidth = 0.7 + rng() * (1.2 + f * 1.4);
+      ctx.stroke();
+    }
+
+    // 3. Chipped worn patches for FT/WW/BS (f >= 0.22)
+    if (f >= 0.22) {
+      const patchCount = Math.floor((f - 0.18) * 65);
+      for (let i = 0; i < patchCount; i++) {
+        const px = dx + rng() * dw;
+        const py = dy + rng() * dh;
+        const rx = 3 + rng() * (10 + f * 18);
+        const ry = 2 + rng() * (6 + f * 10);
+        ctx.fillStyle = rng() < 0.5
+          ? `rgba(72, 78, 90, ${(0.22 + f * 0.34).toFixed(2)})`
+          : `rgba(24, 24, 30, ${(0.24 + f * 0.38).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.ellipse(px, py, rx, ry, rng() * Math.PI, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else {
+    // Factory New crisp gloss highlight!
+    ctx.globalCompositeOperation = 'source-atop';
+    const grd = ctx.createLinearGradient(dx, dy, dx + dw, dy + dh);
+    grd.addColorStop(0, 'rgba(255,255,255,0.14)');
+    grd.addColorStop(0.5, 'rgba(255,255,255,0)');
+    grd.addColorStop(1, 'rgba(192,132,252,0.10)');
+    ctx.fillStyle = grd;
+    ctx.fillRect(dx, dy, dw, dh);
+  }
+  ctx.restore();
+}
+
+function renderInspectAttachments() {
+  const item = inspState.item;
+  if (!item) return;
+  const stkLayer = document.getElementById('inspect-stickers-layer');
+  const charmAnchor = document.getElementById('inspect-charm-anchor');
+  const charmImg = document.getElementById('inspect-charm-img');
+  const infoEl = document.getElementById('insp-attached-info');
+  const btnAddCharm = document.getElementById('btn-insp-add-charm');
+  const btnRemCharm = document.getElementById('btn-insp-rem-charm');
+  const btnAddStk = document.getElementById('btn-insp-add-sticker');
+  const craftBtns = document.getElementById('insp-craft-btns');
+
+  const stickers = Array.isArray(item.stickers) ? item.stickers.slice(0, 4) : [];
+  if (stkLayer) {
+    stkLayer.innerHTML = stickers.map(s => {
+      const sImg = getSkinImageById(s.skinId || s.id, '', s.fullName, s.name);
+      const isHolo = String(s.name || s.fullName || '').toLowerCase().includes('holo');
+      return `
+        <div class="inspect-sticker-slot" title="${escapeHtml(s.fullName || s.name || '')}">
+          <img src="${sImg}" class="w-full h-full object-contain" alt="" />
+          ${isHolo ? '<div class="inspect-sticker-holo"></div>' : ''}
+        </div>
+      `;
+    }).join('');
+  }
+
+  if (charmAnchor && charmImg) {
+    if (item.charm) {
+      charmImg.src = getSkinImageById(item.charm.skinId || item.charm.id, '', item.charm.fullName, item.charm.name);
+      charmAnchor.classList.remove('hidden');
+    } else {
+      charmAnchor.classList.add('hidden');
+    }
+  }
+
+  const isWeapon = !item.isSticker && !item.isCharm;
+  if (infoEl) {
+    infoEl.textContent = isWeapon
+      ? `Наклейки: ${stickers.length}/4 • Брелок: ${item.charm ? item.charm.name : 'нет'}`
+      : (item.isCharm ? 'Брелок CS2 — можно повесить на любое оружие в инвентаре' : 'Наклейка — можно наклеить на любое оружие');
+  }
+  if (craftBtns) {
+    craftBtns.classList.toggle('hidden', !inspState.editable || !isWeapon);
+  }
+  if (btnAddCharm && btnRemCharm) {
+    btnAddCharm.classList.toggle('hidden', Boolean(item.charm));
+    btnRemCharm.classList.toggle('hidden', !item.charm);
+  }
+  if (btnAddStk) {
+    btnAddStk.disabled = stickers.length >= 4;
+    btnAddStk.classList.toggle('opacity-40', stickers.length >= 4);
+  }
+}
+
+function openSkinInspectModal(item, editable = false) {
+  if (!item) return;
+  inspState.item = item;
+  inspState.editable = Boolean(editable);
+  inspState.open = true;
+  inspState.rotX = 4;
+  inspState.rotY = -14;
+  inspState.targetRotX = 4;
+  inspState.targetRotY = -14;
+  inspState.zoom = 1;
+  inspState.charmAngle = 14;
+  inspState.charmVel = 0;
+  inspState.prevRotY = -14;
+  inspState.animatingSweep = false;
+  inspState.previewFloat = null;
+
+  const r = RARITIES[item.rarity] || RARITIES.purple;
+  const rBadge = document.getElementById('insp-rarity-badge');
+  const wBadge = document.getElementById('insp-wear-badge');
+  const stBadge = document.getElementById('insp-st-badge');
+  const titleEl = document.getElementById('insp-title');
+  const priceEl = document.getElementById('insp-price');
+  const glowEl = document.getElementById('inspect-rarity-glow');
+  const zoomSl = document.getElementById('insp-zoom-slider');
+  const flSl = document.getElementById('insp-float-slider');
+  const flRow = document.getElementById('insp-wear-preview-row');
+  const pickerBox = document.getElementById('insp-picker-box');
+
+  if (rBadge) {
+    rBadge.textContent = r.name || r.en;
+    rBadge.style.color = r.color;
+    rBadge.style.borderColor = r.color + '66';
+  }
+  if (wBadge) wBadge.textContent = item.wearName || item.wearCode || 'Standard';
+  if (stBadge) stBadge.classList.toggle('hidden', !item.statTrak);
+  if (titleEl) titleEl.textContent = item.fullName || `${item.weapon || ''} | ${item.name || ''}`;
+  if (priceEl) priceEl.innerHTML = fmtCurHTML(item.price || 0);
+  if (glowEl) glowEl.style.background = `radial-gradient(circle at 50% 48%, ${r.color}55 0%, transparent 65%)`;
+  if (zoomSl) zoomSl.value = '1';
+  if (pickerBox) pickerBox.classList.add('hidden');
+
+  const isWeapon = !item.isSticker && !item.isCharm;
+  const realFloat = isWeapon ? Math.max(0.0001, Math.min(0.99, Number(item.floatVal) || 0.15)) : 0;
+  if (flRow) flRow.classList.toggle('hidden', !isWeapon);
+  if (flSl) flSl.value = String(realFloat);
+  updateInspectFloatUI(realFloat, false);
+
+  renderInspectAttachments();
+
+  // Load crisp weapon image into Image object for canvas wear shader
+  const imgSrc = item.image || getSkinImageById(item.skinId, '', item.fullName, item.name);
+  const img = new Image();
+  img.onload = () => {
+    inspState.loadedImg = img;
+    renderInspectWearCanvas(img, realFloat, String(item.uid || item.skinId || item.fullName || 'seed'));
+  };
+  img.src = imgSrc;
+
+  const modal = document.getElementById('skin-inspect-modal');
+  if (modal) {
+    modal.classList.remove('hidden');
+    modal.classList.add('flex');
+  }
+  sound.playClick();
+  startInspectLoop();
+}
+
+function updateInspectFloatUI(f, isPreview = false) {
+  const fvEl = document.getElementById('insp-float-val');
+  const needle = document.getElementById('insp-float-needle');
+  const wBadge = document.getElementById('insp-wear-badge');
+  if (fvEl) fvEl.textContent = Number(f).toFixed(4) + (isPreview ? ' (превью)' : '');
+  if (needle) needle.style.left = `${Math.max(1, Math.min(99, f * 100))}%`;
+  if (wBadge && inspState.item && !inspState.item.isSticker && !inspState.item.isCharm) {
+    wBadge.textContent = getWearLabelByFloat(f);
+  }
+}
+
+function closeSkinInspectModal() {
+  inspState.open = false;
+  if (inspState.rafId) {
+    cancelAnimationFrame(inspState.rafId);
+    inspState.rafId = null;
+  }
+  const modal = document.getElementById('skin-inspect-modal');
+  if (modal) {
+    modal.classList.add('hidden');
+    modal.classList.remove('flex');
+  }
+}
+
+function startInspectLoop() {
+  if (inspState.rafId) cancelAnimationFrame(inspState.rafId);
+  const rig = document.getElementById('inspect-rig');
+  const sheen = document.getElementById('inspect-sheen');
+  const charmAnchor = document.getElementById('inspect-charm-anchor');
+
+  function step(now) {
+    if (!inspState.open) return;
+
+    if (inspState.animatingSweep) {
+      if (!inspState.sweepStart) inspState.sweepStart = now;
+      const elapsed = (now - inspState.sweepStart) / 1000;
+      if (elapsed >= 3.2) {
+        inspState.animatingSweep = false;
+        inspState.targetRotX = 4;
+        inspState.targetRotY = -12;
+      } else {
+        inspState.targetRotY = Math.sin(elapsed * 2.15) * 38;
+        inspState.targetRotX = Math.sin(elapsed * 1.4) * 16;
+      }
+    }
+
+    // Smooth spring interpolation for 3D tilt
+    inspState.rotX += (inspState.targetRotX - inspState.rotX) * 0.14;
+    inspState.rotY += (inspState.targetRotY - inspState.rotY) * 0.14;
+
+    // Damped pendulum physics for hanging CS2 Charm!
+    const deltaY = inspState.rotY - inspState.prevRotY;
+    inspState.prevRotY = inspState.rotY;
+    const springK = 0.085;
+    const damping = 0.90;
+    const acc = -springK * inspState.charmAngle - deltaY * 2.1;
+    inspState.charmVel = (inspState.charmVel + acc) * damping;
+    inspState.charmAngle = Math.max(-48, Math.min(48, inspState.charmAngle + inspState.charmVel));
+
+    if (rig) {
+      rig.style.transform = `scale(${inspState.zoom}) rotateX(${inspState.rotX.toFixed(2)}deg) rotateY(${inspState.rotY.toFixed(2)}deg)`;
+    }
+    if (sheen) {
+      const gx = 50 - inspState.rotY * 1.3;
+      const gy = 50 + inspState.rotX * 1.3;
+      sheen.style.background = `radial-gradient(circle at ${gx.toFixed(1)}% ${gy.toFixed(1)}%, rgba(255,255,255,0.28) 0%, rgba(192,132,252,0.10) 28%, transparent 62%)`;
+    }
+    if (charmAnchor && !charmAnchor.classList.contains('hidden')) {
+      charmAnchor.style.transform = `translateZ(30px) rotateZ(${inspState.charmAngle.toFixed(2)}deg)`;
+    }
+
+    inspState.rafId = requestAnimationFrame(step);
+  }
+  inspState.rafId = requestAnimationFrame(step);
+}
+
+function openInspectCraftPicker(kind) {
+  const box = document.getElementById('insp-picker-box');
+  const title = document.getElementById('insp-picker-title');
+  const grid = document.getElementById('insp-picker-grid');
+  if (!box || !grid || !inspState.item) return;
+
+  const isCharm = kind === 'charm';
+  const pool = state.inventory.filter(x => isCharm
+    ? (x.isCharm || x.weapon === 'Брелок')
+    : (x.isSticker || x.weapon === 'Наклейка')
+  );
+  if (title) title.textContent = isCharm ? 'Выбери брелок из инвентаря:' : 'Выбери наклейку из инвентаря:';
+  box.classList.remove('hidden');
+
+  if (!pool.length) {
+    grid.innerHTML = `<div class="col-span-2 sm:col-span-4 text-center py-4 text-xs text-purple-200/60">${isCharm ? 'У тебя пока нет брелков — открой «Брелковый кейс»!' : 'У тебя пока нет наклеек в инвентаре.'}</div>`;
+    return;
+  }
+
+  grid.innerHTML = pool.map(p => `
+    <button data-craft-pick="${p.uid}" class="rounded-xl bg-white/5 hover:bg-purple-600/30 border border-purple-500/25 p-2 flex flex-col items-center gap-1 cursor-pointer transition-all">
+      <img src="${p.image || getSkinImageById(p.skinId, '', p.fullName, p.name)}" class="w-12 h-10 object-contain" alt="" />
+      <div class="text-[10px] font-bold text-white truncate w-full text-center">${escapeHtml(p.name)}</div>
+      <div class="font-mono-num text-[9px] text-emerald-300 font-bold">${fmtCurHTML(p.price)}</div>
+    </button>
+  `).join('');
+
+  grid.querySelectorAll('[data-craft-pick]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const pickUid = btn.dataset.craftPick;
+      const idx = state.inventory.findIndex(x => x.uid === pickUid);
+      if (idx === -1 || !inspState.item) return;
+      const [picked] = state.inventory.splice(idx, 1);
+
+      if (isCharm) {
+        inspState.item.charm = {
+          id: picked.skinId || picked.id,
+          skinId: picked.skinId || picked.id,
+          name: picked.name,
+          fullName: picked.fullName,
+          rarity: picked.rarity,
+          price: picked.price,
+          patternTemplate: picked.patternTemplate
+        };
+        const bonus = Math.round(picked.price * 0.65);
+        inspState.item.price = +(inspState.item.price + bonus).toFixed(2);
+        inspState.charmAngle = 28;
+        inspState.charmVel = -3.5;
+        showToast(`🔗 Брелок «${picked.name}» повешен! Цена скина +${fmtCur(bonus)}`, 'success');
+      } else {
+        if (!Array.isArray(inspState.item.stickers)) inspState.item.stickers = [];
+        if (inspState.item.stickers.length >= 4) {
+          state.inventory.unshift(picked);
+          showToast('Максимум 4 наклейки на одном скине!', 'error');
+          return;
+        }
+        inspState.item.stickers.push({
+          id: picked.skinId || picked.id,
+          skinId: picked.skinId || picked.id,
+          name: picked.name,
+          fullName: picked.fullName,
+          rarity: picked.rarity,
+          price: picked.price
+        });
+        const bonus = Math.round(picked.price * 0.55);
+        inspState.item.price = +(inspState.item.price + bonus).toFixed(2);
+        showToast(`🎨 Наклейка «${picked.name}» приклеена! Цена скина +${fmtCur(bonus)}`, 'success');
+      }
+
+      box.classList.add('hidden');
+      const priceEl = document.getElementById('insp-price');
+      if (priceEl) priceEl.innerHTML = fmtCurHTML(inspState.item.price);
+      renderInspectAttachments();
+      sound.playUpgradeWin('purple');
+      flushLocalStateNow();
+      saveCloudAccount(false);
+      updateHeader();
+      if (currentView === 'inventory') renderInventory();
+    });
+  });
+}
+
+function initSkinInspectorEvents() {
+  document.getElementById('btn-close-inspect')?.addEventListener('click', closeSkinInspectModal);
+  document.getElementById('skin-inspect-modal')?.addEventListener('click', (e) => {
+    if (e.target.id === 'skin-inspect-modal') closeSkinInspectModal();
+  });
+
+  const stage = document.getElementById('inspect-stage');
+  if (stage) {
+    const startDrag = (x, y) => {
+      inspState.dragging = true;
+      inspState.animatingSweep = false;
+      inspState.lastX = x;
+      inspState.lastY = y;
+    };
+    const moveDrag = (x, y) => {
+      if (!inspState.dragging) return;
+      const dx = x - inspState.lastX;
+      const dy = y - inspState.lastY;
+      inspState.lastX = x;
+      inspState.lastY = y;
+      inspState.targetRotY = Math.max(-44, Math.min(44, inspState.targetRotY + dx * 0.42));
+      inspState.targetRotX = Math.max(-28, Math.min(28, inspState.targetRotX - dy * 0.35));
+    };
+    const endDrag = () => { inspState.dragging = false; };
+
+    stage.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      startDrag(e.clientX, e.clientY);
+      try { stage.setPointerCapture(e.pointerId); } catch {}
+    });
+    stage.addEventListener('pointermove', (e) => moveDrag(e.clientX, e.clientY));
+    stage.addEventListener('pointerup', endDrag);
+    stage.addEventListener('pointercancel', endDrag);
+  }
+
+  document.getElementById('btn-inspect-anim')?.addEventListener('click', () => {
+    inspState.animatingSweep = true;
+    inspState.sweepStart = 0;
+    sound.playUnlock();
+  });
+
+  document.getElementById('insp-zoom-slider')?.addEventListener('input', (e) => {
+    inspState.zoom = Number(e.target.value) || 1;
+  });
+
+  document.getElementById('insp-float-slider')?.addEventListener('input', (e) => {
+    const f = Number(e.target.value) || 0;
+    inspState.previewFloat = f;
+    updateInspectFloatUI(f, true);
+    if (inspState.loadedImg && inspState.item) {
+      renderInspectWearCanvas(inspState.loadedImg, f, String(inspState.item.uid || inspState.item.skinId || 'seed'));
+    }
+  });
+
+  document.getElementById('btn-insp-float-reset')?.addEventListener('click', () => {
+    if (!inspState.item) return;
+    const realF = Number(inspState.item.floatVal) || 0.15;
+    inspState.previewFloat = null;
+    const sl = document.getElementById('insp-float-slider');
+    if (sl) sl.value = String(realF);
+    updateInspectFloatUI(realF, false);
+    if (inspState.loadedImg) {
+      renderInspectWearCanvas(inspState.loadedImg, realF, String(inspState.item.uid || inspState.item.skinId || 'seed'));
+    }
+  });
+
+  document.getElementById('btn-insp-add-charm')?.addEventListener('click', () => openInspectCraftPicker('charm'));
+  document.getElementById('btn-insp-add-sticker')?.addEventListener('click', () => openInspectCraftPicker('sticker'));
+  document.getElementById('btn-insp-close-picker')?.addEventListener('click', () => {
+    document.getElementById('insp-picker-box')?.classList.add('hidden');
+  });
+
+  document.getElementById('btn-insp-rem-charm')?.addEventListener('click', () => {
+    if (!inspState.item || !inspState.item.charm) return;
+    const ch = inspState.item.charm;
+    const bonus = Math.round(Number(ch.price || 0) * 0.65);
+    inspState.item.price = Math.max(10, +(inspState.item.price - bonus).toFixed(2));
+    state.inventory.unshift({
+      uid: 'charm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      skinId: ch.skinId || ch.id,
+      weapon: 'Брелок',
+      name: ch.name,
+      fullName: ch.fullName || `Брелок | ${ch.name}`,
+      rarity: ch.rarity || 'purple',
+      image: getSkinImageById(ch.skinId || ch.id, '', ch.fullName, ch.name),
+      isCharm: true,
+      wearCode: 'CHARM',
+      wearName: ch.patternTemplate ? `Брелок #${ch.patternTemplate}` : 'Брелок CS2',
+      floatVal: 0,
+      statTrak: false,
+      price: Number(ch.price || 100),
+      sourceType: 'case',
+      caseName: 'Снято со скина',
+      timestamp: Date.now()
+    });
+    inspState.item.charm = null;
+    const priceEl = document.getElementById('insp-price');
+    if (priceEl) priceEl.innerHTML = fmtCurHTML(inspState.item.price);
+    renderInspectAttachments();
+    flushLocalStateNow();
+    saveCloudAccount(false);
+    updateHeader();
+    if (currentView === 'inventory') renderInventory();
+    sound.playClick();
+    showToast(`Брелок «${ch.name}» возвращён в инвентарь!`, 'success');
   });
 }
 
