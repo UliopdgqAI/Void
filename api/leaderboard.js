@@ -550,7 +550,7 @@ export default async function handler(req, res) {
       if (req.method === 'GET') {
         let rawList = null;
         try {
-          rawList = await redisCmd(['LRANGE', CHAT_KEY, 0, 35]);
+          rawList = await redisCmd(['LRANGE', CHAT_KEY, 0, 24]);
         } catch {
           // Fallback if legacy oversized base64 GIFs blew Upstash's response limit: fetch smaller window & trim
           try {
