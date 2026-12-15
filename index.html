@@ -881,37 +881,16 @@ html, body { overflow-x: clip; max-width: 100vw; }
 
 
 /* === MYSTERY 5M CASE BLURRED ROULETTE & REVEAL (v42) === */
-.mystery-tile-hidden .mystery-blur-target {
-  filter: blur(14px) saturate(1.5) brightness(0.62);
-  transform: scale(0.92);
-  transition: filter 0.55s cubic-bezier(0.22, 1, 0.36, 1), transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
-  user-select: none;
-  pointer-events: none;
-}
-.mystery-tile-hidden .mystery-veil {
-  opacity: 1;
-  pointer-events: none;
-}
-.mystery-veil {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  background: radial-gradient(circle at 50% 45%, rgba(168, 85, 247, 0.35), rgba(8, 5, 18, 0.78));
-  backdrop-filter: blur(3px);
-  opacity: 0;
-  transition: opacity 0.45s ease;
-  z-index: 20;
+.mystery-card-sealed {
+  background: linear-gradient(155deg, #1b0b33 0%, #0b0618 55%, #19092d 100%);
+  border-color: rgba(168, 85, 247, 0.42);
 }
 .mystery-q {
   font-family: 'Manrope', 'Inter', sans-serif;
   font-size: 2rem;
   font-weight: 900;
   color: #e9d5ff;
-  text-shadow: 0 0 18px rgba(192, 132, 252, 0.95), 0 0 36px rgba(168, 85, 247, 0.7);
-  animation: mysteryPulse 1.3s ease-in-out infinite;
+  text-shadow: 0 0 14px rgba(192, 132, 252, 0.85);
 }
 @keyframes mysteryPulse {
   0%, 100% { transform: scale(1); opacity: 0.85; }
@@ -2351,6 +2330,22 @@ class RealSoundEngine {
   playUpgradeFail() { this.play('upgrade_fail', 1.0, 0.36); }
   playMeteorSpawn() { this.play('meteor_spawn', 1.0, 0.48); }
   playStreakHit(step = 1) { this.play('streak_hit', Math.min(1.45, 0.96 + step * 0.08), 0.46); }
+  playUpgraderTick(vel = 0.5, minGap = 40) {
+    try { this.playUpgradeTick(vel, minGap); } catch {}
+  }
+
+  playReveal(rarity = 'blue') {
+    try { this.playWin(rarity); } catch {}
+  }
+
+  playUpgradeWin(rarity = 'gold') {
+    try { this.playWin(rarity); } catch {}
+  }
+
+  playUpgradeLose() {
+    try { this.playUpgradeFail(); } catch {}
+  }
+
 }
 
 const sound = new RealSoundEngine(typeof SOUND_FILES !== 'undefined' ? SOUND_FILES : {});
@@ -4081,27 +4076,11 @@ function renderLiveDrops() {
 // =========================================================================
 // CASE ROULETTE ANIMATION
 // =========================================================================
-function createMysteryRouletteCardHTML(item, isWinSlot = false) {
-  const r = RARITIES[item.rarity] || RARITIES.purple;
+function createMysteryRouletteCardHTML(item, isWinSlot = false, laneIdx = 0) {
   return `
-    <div class="roulette-card mystery-tile-hidden ${isWinSlot ? 'mystery-win-tile' : ''} relative overflow-hidden rounded-xl border border-purple-500/40 bg-[#0d081c] flex flex-col justify-between p-2 shrink-0">
-      <div class="mystery-veil">
-        <div class="mystery-q">?</div>
-        <div class="text-[9px] font-extrabold uppercase tracking-widest text-purple-200/80">СКРЫТО</div>
-      </div>
-      <div class="mystery-blur-target flex flex-col justify-between h-full">
-        <div class="flex items-center justify-between gap-1">
-          <span class="w-2 h-2 rounded-full" style="background:${r.color}"></span>
-          <span class="font-mono-num text-[9px] font-bold text-white/90">${fmtCurHTML(item.price)}</span>
-        </div>
-        <div class="h-14 flex items-center justify-center my-0.5">
-          <img src="${item.image}" alt="" class="max-h-full max-w-full object-contain" />
-        </div>
-        <div class="leading-tight">
-          <div class="text-[9px] text-purple-200/65 truncate">${escapeHtml(item.weapon || '')}</div>
-          <div class="text-[10px] font-bold text-white truncate">${escapeHtml(item.name || '')}</div>
-        </div>
-      </div>
+    <div class="roulette-card mystery-card-sealed ${isWinSlot ? 'mystery-win-tile' : ''} relative overflow-hidden rounded-xl border flex flex-col items-center justify-center p-2 shrink-0" ${isWinSlot ? `data-mystery-lane="${laneIdx}"` : ''}>
+      <div class="mystery-q">?</div>
+      <div class="text-[9px] font-extrabold uppercase tracking-widest text-purple-200/75 mt-1">СКРЫТО</div>
     </div>
   `;
 }
@@ -4185,7 +4164,7 @@ function startCaseOpening() {
         <div class="roulette-mask-right"></div>
         <div class="roulette-needle" id="lane-needle-${lane}"></div>
         <div class="roulette-track" id="lane-track-${lane}">
-          ${strip.map((it, idx) => cs.mystery ? createMysteryRouletteCardHTML(it, idx === WIN_INDEX) : createRouletteCardHTML(it)).join('')}
+          ${strip.map((it, idx) => cs.mystery ? createMysteryRouletteCardHTML(it, idx === WIN_INDEX, lane) : createRouletteCardHTML(it)).join('')}
         </div>
       </div>
     `;
@@ -4316,15 +4295,31 @@ function onSpinComplete(winners) {
   };
 
   if (cs && cs.mystery) {
-    // Dramatic unblur reveal on the stopped roulette tiles!
     setTimeout(() => {
       document.querySelectorAll('.mystery-win-tile').forEach(el => {
-        el.classList.remove('mystery-tile-hidden');
-        el.classList.add('mystery-reveal-pop');
+        const li = Number(el.dataset.mysteryLane || 0);
+        const wItem = winners[li] || winners[0];
+        if (!wItem) return;
+        const r = RARITIES[wItem.rarity] || RARITIES.purple;
+        el.classList.remove('mystery-card-sealed');
+        el.classList.add('mystery-reveal-pop', `r-${wItem.rarity}`);
+        el.innerHTML = `
+          <div class="flex items-center justify-between gap-1 w-full">
+            <span class="w-2 h-2 rounded-full" style="background:${r.color}"></span>
+            <span class="font-mono-num text-[9px] font-bold text-emerald-300">${fmtCurHTML(wItem.price)}</span>
+          </div>
+          <div class="h-14 flex items-center justify-center my-0.5 w-full">
+            <img src="${wItem.image}" alt="" class="max-h-full max-w-full object-contain" />
+          </div>
+          <div class="leading-tight w-full text-left">
+            <div class="text-[9px] text-purple-200/70 truncate">${escapeHtml(wItem.weapon || '')}</div>
+            <div class="text-[10px] font-bold text-white truncate">${escapeHtml(wItem.name || '')}</div>
+          </div>
+        `;
       });
       sound.playReveal(topRarityKey);
-      setTimeout(finishReveal, state.fastMode ? 320 : 780);
-    }, state.fastMode ? 120 : 380);
+      setTimeout(finishReveal, state.fastMode ? 280 : 720);
+    }, state.fastMode ? 100 : 320);
   } else {
     finishReveal();
   }
@@ -4963,13 +4958,14 @@ function runUpgrade() {
   const delta = extraSpins + ((rollAngle - startAngle + 360) % 360);
   const duration = state.upgFastMode ? 850 : 5100;
   orbit.style.willChange = 'transform';
-  const startTime = _perfNow();
+  let startTime = 0;
   let lastTickStep = Math.floor(startAngle / 22);
 
   if (upgraderAnimFrame) cancelAnimationFrame(upgraderAnimFrame);
 
   function tickFrame(now) {
-    const t = Math.min(1, (now - startTime) / duration);
+    if (!startTime) startTime = now;
+    const t = Math.max(0, Math.min(1, (now - startTime) / duration));
     const eased = easeUpgrader(t);
     const curAngle = startAngle + delta * eased;
     orbit.style.transform = `rotate(${curAngle}deg)`;
@@ -6504,6 +6500,13 @@ function closeChatDrawer() {
 function renderChatMessages(scrollToBottom = false) {
   const box = document.getElementById('chat-messages');
   if (!box) return;
+  const lastId = chatState.messages.length ? chatState.messages[chatState.messages.length - 1].id : 'empty';
+  const renderKey = `${chatState.messages.length}:${lastId}`;
+  if (chatState._lastRenderKey === renderKey && box.children.length > 0) {
+    if (scrollToBottom) box.scrollTop = box.scrollHeight;
+    return;
+  }
+  chatState._lastRenderKey = renderKey;
   const wasNearBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 80;
 
   if (!chatState.messages.length) {
@@ -7896,6 +7899,11 @@ async function fetchBattles(showErr = false) {
       return;
     }
     battleListCache = Array.isArray(data.battles) ? data.battles : [];
+    for (const b of battleListCache) {
+      if (b.status === 'finished' && b.winnerId === state.playerId && !b.claimedByWinner) {
+        claimBattleWin(b);
+      }
+    }
     renderBattleList();
     if (activeBattleId) {
       const live = battleListCache.find(b => b.id === activeBattleId);
@@ -8256,7 +8264,7 @@ function renderBattleArena(b) {
   }
 
   // Running or finished battle!
-  const playKey = `${b.id}_${b.status}_${(b.rounds || []).length}`;
+  const playKey = `${b.id}`;
   if (battleArenaPlayingKey === playKey) return;
   battleArenaPlayingKey = playKey;
 
@@ -8284,6 +8292,43 @@ function renderBattleArena(b) {
   `;
 
   playBattleRounds(b);
+}
+
+const _claimingBattleIds = new Set();
+async function claimBattleWin(b) {
+  if (!b || !b.id || b.winnerId !== state.playerId || b.claimedByWinner || _claimingBattleIds.has(b.id)) return;
+  _claimingBattleIds.add(b.id);
+  try {
+    const res = await fetch('/api/battle', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'claim', battleId: b.id, playerId: state.playerId })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok && !data.alreadyClaimed && Array.isArray(data.drops) && data.drops.length) {
+      data.drops.forEach(dr => {
+        dr.image = getSkinImageById(dr.skinId, '', dr.fullName, dr.name);
+        state.inventory.unshift(dr);
+        state.recentDrops.unshift(dr);
+        state.stats.won = +(state.stats.won + Number(dr.price || 0)).toFixed(2);
+        if (!state.stats.bestDrop || dr.price > state.stats.bestDrop.price) state.stats.bestDrop = dr;
+      });
+      if (state.recentDrops.length > 30) state.recentDrops = state.recentDrops.slice(0, 30);
+      b.claimedByWinner = true;
+      flushLocalStateNow();
+      saveCloudAccount(false);
+      updateHeader();
+      scheduleLeaderboardSync(250);
+      sound.playUpgradeWin('gold');
+      fireConfetti('gold');
+      showToast(`🏆 Победа в Кейс Батле! В инвентарь добавлено ${data.drops.length} предм. на ${fmtCur(b.totalPot || 0)}!`, 'gold');
+    } else if (res.ok && data.alreadyClaimed) {
+      b.claimedByWinner = true;
+    }
+  } catch {}
+  finally {
+    _claimingBattleIds.delete(b.id);
+  }
 }
 
 async function playBattleRounds(b) {
@@ -8364,33 +8409,8 @@ async function playBattleRounds(b) {
   if (winName) winName.textContent = b.winnerName || 'Победитель';
   if (winPot) winPot.innerHTML = `Забирает весь банк: ${fmtCurHTML(b.totalPot || 0)} (${(b.allDrops || []).length} предм.)`;
 
-  // Auto-claim won drops if current player is the winner and hasn't claimed yet!
   if (b.winnerId === state.playerId && !b.claimedByWinner) {
-    try {
-      const res = await fetch('/api/battle', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'claim', battleId: b.id, playerId: state.playerId })
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.ok && !data.alreadyClaimed && Array.isArray(data.drops) && data.drops.length) {
-        data.drops.forEach(dr => {
-          dr.image = getSkinImageById(dr.skinId, '', dr.fullName, dr.name);
-          state.inventory.unshift(dr);
-          state.recentDrops.unshift(dr);
-          state.stats.won = +(state.stats.won + Number(dr.price || 0)).toFixed(2);
-          if (!state.stats.bestDrop || dr.price > state.stats.bestDrop.price) state.stats.bestDrop = dr;
-        });
-        if (state.recentDrops.length > 30) state.recentDrops = state.recentDrops.slice(0, 30);
-        b.claimedByWinner = true;
-        saveState();
-        updateHeader();
-        scheduleLeaderboardSync();
-        sound.playUpgradeWin('gold');
-        fireConfetti('gold');
-        showToast(`🏆 Победа в Кейс Батле! Получено ${data.drops.length} предм. на ${fmtCur(b.totalPot || 0)}!`, 'gold');
-      }
-    } catch {}
+    await claimBattleWin(b);
   }
 }
 
