@@ -20,6 +20,7 @@ const ACCOUNTS_HASH_KEY = 'voidcase:accounts:hash:v1';
 const PROFILES_HASH_KEY = 'voidcase:profiles:hash:v6';
 const WEALTH_ZSET_KEY = 'voidcase:wealth:zset:v6';
 const PARTNERS_SET_KEY = 'voidcase:partners:set:v1';
+const VERIFIED_SET_KEY = 'voidcase:verified:set:v1';
 const BANNED_ACC_HASH_KEY = 'voidcase:banned_acc:hash:v1';
 const PROMOS_HASH_KEY = 'voidcase:promos:hash:v1';
 const PROMO_USED_PREFIX = 'voidcase:promoused:v1:';
@@ -328,6 +329,7 @@ function renderDashboardHtml() {
         <div><strong id="selNick">—</strong> <span class="sub" id="selId"></span></div>
         <div class="row">
           <button class="btn btn-a" id="btnPartner" onclick="togglePartner()">⭐ Выдать партнёра (×1.5)</button>
+          <button class="btn" id="btnVerify" style="background:#15803d;border-color:#22c55e;color:#fff" onclick="toggleVerified()">✓ Выдать галочку</button>
           <button class="btn" onclick="muteSel()">🔇 Мут 60м</button>
           <button class="btn btn-r" id="btnBan" onclick="banSel()">🚫 Бан</button>
         </div>
@@ -409,7 +411,7 @@ function renderPlayers(){
   const list = DATA.players.filter(p => !q || p.nickname.toLowerCase().includes(q) || p.id.toLowerCase().includes(q));
   document.getElementById('pList').innerHTML = list.slice(0,100).map(p =>
     '<div class="item '+(p.id===selId?'sel':'')+'" onclick="selectP(\\''+esc(p.id)+'\\')">'
-    + '<div><strong>'+esc(p.nickname)+'</strong> '+(p.isPartner?'<span style="color:#fcd34d">⭐ ПАРТНЁР ×1.5</span> ':'')+(p.bannedReason?'<span style="color:#fda4af">🚫 БАН</span>':'')
+    + '<div><strong>'+esc(p.nickname)+'</strong> '+(p.isVerified?'<span style="color:#4ade80;font-weight:800">✓</span> ':'')+(p.isPartner?'<span style="color:#fcd34d">⭐ ПАРТНЁР ×1.5</span> ':'')+(p.bannedReason?'<span style="color:#fda4af">🚫 БАН</span>':'')
     + '<div class="sub">'+esc(p.id)+' • Скинов: '+p.invCount+' • Кейсов: '+p.casesOpened+'</div></div>'
     + '<div style="text-align:right"><strong style="color:#6ee7b7">'+fmt(p.balance)+' ₽</strong><div class="sub">Итого: '+fmt(p.totalWealth)+' ₽</div></div></div>'
   ).join('') || '<div class="sub">Игроков не найдено</div>';
@@ -424,6 +426,7 @@ function updateSel(){
   document.getElementById('selNick').textContent = p.nickname;
   document.getElementById('selId').textContent = p.id;
   document.getElementById('btnPartner').textContent = p.isPartner ? '❌ Снять партнёра' : '⭐ Выдать партнёра (×1.5)';
+  const bv = document.getElementById('btnVerify'); if (bv) bv.textContent = p.isVerified ? '❌ Снять галочку' : '✓ Выдать галочку';
   document.getElementById('btnBan').textContent = p.bannedReason ? '✅ Разбанить' : '🚫 Забанить';
 }
 function renderChat(){
@@ -447,6 +450,7 @@ function renderLogs(){
   ).join('') || '<div class="sub">Логов пока нет</div>';
 }
 async function togglePartner(){const p=DATA.players.find(x=>x.id===selId);if(!p)return;await api({action:'set_partner',targetId:p.id,enable:!p.isPartner});toast(p.isPartner?'Партнёрка снята':'⭐ Партнёрка ×1.5 выдана!');loadAll();}
+async function toggleVerified(){const p=DATA.players.find(x=>x.id===selId);if(!p)return;await api({action:'set_verified',targetId:p.id,enable:!p.isVerified});toast(p.isVerified?'Галочка снята':'✓ Зелёная галочка выдана!');loadAll();}
 async function modBal(mode){const v=Number(document.getElementById('balAmt').value||0);if(!selId||!Number.isFinite(v))return;const r=await api({action:'give_balance',targetId:selId,delta:v,mode});toast('Баланс: '+fmt(r.balance)+' ₽');loadAll();}
 async function giveCustomSkin(){const n=document.getElementById('skName').value.trim(),pr=Number(document.getElementById('skPrice').value||10000);if(!selId||!n)return;const parts=n.includes('|')?n.split('|'):['★ Special',n];const w=parts[0].trim(),sn=(parts[1]||n).trim(),isCh=n.toLowerCase().includes('брелок')||n.toLowerCase().includes('charm');await api({action:'give_skin',targetId:selId,skin:{id:'custom_'+Date.now(),weapon:w,name:sn,fullName:n,rarity:'gold',price:pr,isSticker:n.toLowerCase().includes('holo'),isCharm:isCh}});toast('Предмет выдан + Топ обновлён!');loadAll();}
 async function muteSel(){if(!selId)return;await api({action:'mute_chat',targetId:selId,minutes:60});toast('Мут на 60 мин');loadAll();}
@@ -605,12 +609,13 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       const now = Date.now();
       const [
-        rawAccs, rawProfs, partnerIds, rawBanned,
+        rawAccs, rawProfs, partnerIds, verifiedIds, rawBanned,
         rawPromos, rawChat, rawBanLog, rawAdminLog, onlineCount
       ] = await Promise.all([
         redisCmd(['HGETALL', ACCOUNTS_HASH_KEY]),
         redisCmd(['HGETALL', PROFILES_HASH_KEY]),
         redisCmd(['SMEMBERS', PARTNERS_SET_KEY]),
+        redisCmd(['SMEMBERS', VERIFIED_SET_KEY]),
         redisCmd(['HGETALL', BANNED_ACC_HASH_KEY]),
         redisCmd(['HGETALL', PROMOS_HASH_KEY]),
         redisCmd(['LRANGE', CHAT_LIST_KEY, '0', '39']),
@@ -620,6 +625,7 @@ export default async function handler(req, res) {
       ]);
 
       const partnerSet = new Set(Array.isArray(partnerIds) ? partnerIds.map(String) : []);
+      const verifiedSet = new Set(Array.isArray(verifiedIds) ? verifiedIds.map(String) : []);
       const bannedObj = pairsToObject(rawBanned);
       const accObj = pairsToObject(rawAccs);
       const profObj = pairsToObject(rawProfs);
@@ -642,6 +648,7 @@ export default async function handler(req, res) {
           invCount: inv.length,
           casesOpened: Number(a?.stats?.opened ?? a?.stats?.casesOpened ?? p?.casesOpened ?? 0),
           isPartner: partnerSet.has(id),
+          isVerified: verifiedSet.has(id),
           bannedReason: bannedObj[id] ? String(bannedObj[id]) : '',
           updatedAt: Number(a?.updatedAt || p?.updatedAt || 0)
         });
@@ -700,6 +707,16 @@ export default async function handler(req, res) {
         else await redisCmd(['SREM', PARTNERS_SET_KEY, targetId]);
         await logAdminAction('set_partner', `${targetId} -> ${enable ? 'PARTNER ON (×1.5)' : 'OFF'}`);
         return res.status(200).json({ ok: true, targetId, isPartner: enable });
+      }
+
+      if (action === 'set_verified') {
+        const targetId = cleanStr(body.targetId, 64);
+        const enable = Boolean(body.enable);
+        if (!targetId) return res.status(400).json({ ok: false, error: 'targetId required' });
+        if (enable) await redisCmd(['SADD', VERIFIED_SET_KEY, targetId]);
+        else await redisCmd(['SREM', VERIFIED_SET_KEY, targetId]);
+        await logAdminAction('set_verified', `${targetId} -> ${enable ? 'VERIFIED ON ✓' : 'OFF'}`);
+        return res.status(200).json({ ok: true, targetId, isVerified: enable });
       }
 
       if (action === 'give_balance') {

@@ -16,6 +16,7 @@ const COSMETICS_HASH_KEY = 'voidcase:cosmetics:hash:v1';
 const SYNCCODES_HASH_KEY = 'voidcase:synccodes:hash:v1';
 const TOKENS_HASH_KEY = 'voidcase:acctokens:hash:v2';
 const PARTNERS_SET_KEY = 'voidcase:partners:set:v1';
+const VERIFIED_SET_KEY = 'voidcase:verified:set:v1';
 const BANNED_ACC_HASH = 'voidcase:banned_acc:hash:v1';
 const RATELIMIT_PREFIX = 'voidcase:rl:acc:';
 const BAN_IP_PREFIX = 'voidcase:ban:v5:ip:';
@@ -170,6 +171,7 @@ function safeBanner(raw) {
   if (!s || s.length > 2900000) return '';
   if (/^\/api\/leaderboard\?type=media&id=[a-zA-Z0-9_-]{8,64}$/.test(s)) return s;
   if (/^preset:[a-z0-9_-]{1,32}$/i.test(s)) return s;
+  if (/^https:\/\/media\.giphy\.com\/media\/[a-zA-Z0-9_-]{4,40}\/giphy[a-z0-9_-]*\.gif$/i.test(s)) return s;
   const low = s.toLowerCase();
   if (low.includes('<script') || low.includes('javascript:') || low.includes('onerror') || low.includes('onload')) return '';
   if (s.startsWith('data:image/gif;base64,') || s.startsWith('data:image/webp;base64,') || s.startsWith('data:image/png;base64,') || s.startsWith('data:image/jpeg;base64,')) return s;
@@ -272,10 +274,13 @@ function sanitizeAccountPayload(body) {
       nickColor1: safeHex(profileIn.nickColor1),
       nickColor2: safeHex(profileIn.nickColor2),
       nickGradient: Boolean(profileIn.nickGradient),
+      showcase: Array.isArray(profileIn.showcase) ? profileIn.showcase.slice(0, 3).map(sanitizeInvItem).filter(Boolean) : [],
       joinedAt: Number(profileIn.joinedAt) || Date.now()
     },
     inventory,
     recentDrops,
+    album: Array.isArray(body.album) ? Array.from(new Set(body.album.map(x => cleanStr(x, 80)).filter(Boolean))).slice(0, 1400) : [],
+    albumClaimed: Array.isArray(body.albumClaimed) ? Array.from(new Set(body.albumClaimed.map(x => cleanStr(x, 40)).filter(Boolean))).slice(0, 40) : [],
     stats: {
       opened: Math.max(0, Math.floor(Number(statsIn.opened) || 0)),
       spent: Math.max(0, +(Number(statsIn.spent) || 0).toFixed(2)),
@@ -424,10 +429,16 @@ export default async function handler(req, res) {
       if (!isOwner) {
         const safePublic = { ...account };
         delete safePublic.syncCode;
+        const isVerifiedPub = Number(await redisCmd(['SISMEMBER', VERIFIED_SET_KEY, playerId]).catch(() => 0)) === 1;
+        safePublic.verified = isVerifiedPub;
         return res.status(200).json({ ok: true, configured: true, account: safePublic });
       }
-      const isPartnerOwner = Number(await redisCmd(['SISMEMBER', PARTNERS_SET_KEY, playerId]).catch(() => 0)) === 1;
-      return res.status(200).json({ ok: true, configured: true, account, partnerBoost: isPartnerOwner });
+      const [isPartnerOwner, isVerifiedOwner] = await Promise.all([
+        redisCmd(['SISMEMBER', PARTNERS_SET_KEY, playerId]).then(v => Number(v) === 1).catch(() => false),
+        redisCmd(['SISMEMBER', VERIFIED_SET_KEY, playerId]).then(v => Number(v) === 1).catch(() => false)
+      ]);
+      account.verified = isVerifiedOwner;
+      return res.status(200).json({ ok: true, configured: true, account, partnerBoost: isPartnerOwner, verified: isVerifiedOwner });
     }
 
     if (req.method === 'POST') {

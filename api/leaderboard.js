@@ -18,6 +18,7 @@ const MEDIA_KEY_PREFIX = 'voidcase:media:v1:';
 const FX_CACHE_KEY = 'voidcase:fxrates:v1';
 const RL_MEDIA_PREFIX = 'voidcase:rl:media:';
 const HASH_KEY = 'voidcase:profiles:hash:v6';
+const VERIFIED_SET_KEY = 'voidcase:verified:set:v1';
 const DROPS_KEY = 'voidcase:livedrops:list:v6';
 const CHAT_DEPLOY_ID = String(process.env.VERCEL_DEPLOYMENT_ID || process.env.VERCEL_GIT_COMMIT_SHA || 'local').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 20) || 'local';
 const CHAT_KEY = `voidcase:chat:list:v2:${CHAT_DEPLOY_ID}`;
@@ -232,6 +233,7 @@ function safeBanner(raw) {
   if (!s || s.length > 2900000) return '';
   if (/^\/api\/leaderboard\?type=media&id=[a-zA-Z0-9_-]{8,64}$/.test(s)) return s;
   if (/^preset:[a-z0-9_-]{1,32}$/i.test(s)) return s;
+  if (/^https:\/\/media\.giphy\.com\/media\/[a-zA-Z0-9_-]{4,40}\/giphy[a-z0-9_-]*\.gif$/i.test(s)) return s;
   const low = s.toLowerCase();
   if (low.includes('<script') || low.includes('javascript:') || low.includes('onerror') || low.includes('onload')) return '';
   if (s.startsWith('data:image/gif;base64,') || s.startsWith('data:image/webp;base64,') || s.startsWith('data:image/png;base64,') || s.startsWith('data:image/jpeg;base64,')) return s;
@@ -551,17 +553,22 @@ export default async function handler(req, res) {
     if (reqType === 'chat') {
       if (req.method === 'GET') {
         res.setHeader('Cache-Control', 'no-store');
-        const [rawListRes, tRawRes] = await Promise.all([
+        const [rawListRes, tRawRes, verifiedRaw] = await Promise.all([
           redisCmd(['LRANGE', CHAT_KEY, 0, CHAT_MAX_MESSAGES - 1]).catch(() => []),
-          redisCmd(['GET', CHAT_TYPING_KEY]).catch(() => null)
+          redisCmd(['GET', CHAT_TYPING_KEY]).catch(() => null),
+          redisCmd(['SMEMBERS', VERIFIED_SET_KEY]).catch(() => [])
         ]);
+        const verifiedSet = new Set(Array.isArray(verifiedRaw) ? verifiedRaw : []);
         const messages = [];
         if (Array.isArray(rawListRes)) {
           for (let idx = rawListRes.length - 1; idx >= 0; idx--) {
             const item = rawListRes[idx];
             try {
               const m = typeof item === 'string' ? JSON.parse(item) : item;
-              if (m && (m.text || m.image)) messages.push(m);
+              if (m && (m.text || m.image || m.sharedDrop)) {
+                m.verified = verifiedSet.has(m.playerId);
+                messages.push(m);
+              }
             } catch {}
           }
         }
@@ -596,7 +603,19 @@ export default async function handler(req, res) {
         }
         const rawText = String(body.text || '').replace(/[\r\n]+/g, ' ').replace(/[<>]/g, '').trim().slice(0, 220);
         const chatImage = await offloadMediaIfLarge(safeChatImage(body.image), 'cht_m');
-        if (!rawText && !chatImage) {
+        let replyTo = undefined;
+        if (body.replyTo && typeof body.replyTo === 'object') {
+          const rNick = cleanStr(body.replyTo.nick, 24);
+          const rText = String(body.replyTo.text || '').replace(/[\r\n]+/g, ' ').replace(/[<>]/g, '').trim().slice(0, 90);
+          const rId = cleanStr(body.replyTo.id, 64);
+          if (rNick) replyTo = { id: rId, nick: rNick, text: rText || 'Фото / дроп' };
+        }
+        let sharedDrop = undefined;
+        if (body.sharedDrop && typeof body.sharedDrop === 'object') {
+          const sd = sanitizeSkinItem(body.sharedDrop);
+          if (sd && sd.name) sharedDrop = sd;
+        }
+        if (!rawText && !chatImage && !sharedDrop) {
           return res.status(400).json({ configured: true, error: 'Пустое сообщение' });
         }
 
@@ -629,6 +648,8 @@ export default async function handler(req, res) {
           wealth,
           text: rawText,
           image: chatImage || undefined,
+          replyTo,
+          sharedDrop,
           ts: Date.now()
         };
 
@@ -742,6 +763,7 @@ export default async function handler(req, res) {
           nickColor1: (acc.profile && acc.profile.nickColor1) || '',
           nickColor2: (acc.profile && acc.profile.nickColor2) || '',
           nickGradient: Boolean(acc.profile && acc.profile.nickGradient),
+          showcase: Array.isArray(acc.profile && acc.profile.showcase) ? acc.profile.showcase.slice(0, 3).map(sanitizeSkinItem).filter(Boolean) : [],
           balance: Math.round(Number(acc.balance) || 0),
           inventoryValue: Math.round(invVal),
           totalWealth: Math.round((Number(acc.balance) || 0) + invVal),
@@ -767,6 +789,9 @@ export default async function handler(req, res) {
         if (acc.profile.nickGradient !== undefined) profile.nickGradient = Boolean(acc.profile.nickGradient);
         if (acc.profile.nickname) profile.nickname = acc.profile.nickname;
         if (acc.profile.tag) profile.tag = acc.profile.tag;
+        if (Array.isArray(acc.profile.showcase)) {
+          profile.showcase = acc.profile.showcase.slice(0, 3).map(sanitizeSkinItem).filter(Boolean);
+        }
       }
       if (acc && Array.isArray(acc.inventory)) {
         const liveInv = [...acc.inventory]
@@ -867,10 +892,12 @@ export default async function handler(req, res) {
         scores.set(id, score);
       }
 
-      const [profilesRaw, cosmeticsRaw] = await Promise.all([
+      const [profilesRaw, cosmeticsRaw, verifiedRaw] = await Promise.all([
         redisCmd(['HMGET', HASH_KEY, ...ids]),
-        redisCmd(['HMGET', COSMETICS_HASH_KEY, ...ids]).catch(() => null)
+        redisCmd(['HMGET', COSMETICS_HASH_KEY, ...ids]).catch(() => null),
+        redisCmd(['SMEMBERS', VERIFIED_SET_KEY]).catch(() => [])
       ]);
+      const verifiedSet = new Set(Array.isArray(verifiedRaw) ? verifiedRaw : []);
       const parsedList = [];
       for (let i = 0; i < ids.length; i++) {
         const id = ids[i];
@@ -879,6 +906,7 @@ export default async function handler(req, res) {
         try { profile = profilesRaw && profilesRaw[i] ? JSON.parse(profilesRaw[i]) : null; } catch {}
         try { cosm = cosmeticsRaw && cosmeticsRaw[i] ? JSON.parse(cosmeticsRaw[i]) : null; } catch {}
         if (profile) {
+          profile.verified = verifiedSet.has(id);
           if (cosm) {
             if (cosm.avatar) profile.avatar = cosm.avatar;
             if (cosm.frame && cosm.frame !== 'none') profile.frame = cosm.frame;
@@ -1000,6 +1028,7 @@ export default async function handler(req, res) {
         joinedAt,
         byRarity,
         bestDrop,
+        showcase: Array.isArray(body.showcase) ? body.showcase.slice(0, 3).map(sanitizeSkinItem).filter(Boolean) : [],
         topSkins,
         recentDrops,
         updatedAt: Date.now()
