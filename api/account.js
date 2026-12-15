@@ -192,10 +192,21 @@ function sanitizeInvItem(it) {
     .filter(s => s && typeof s === 'object')
     .map(s => ({
       id: cleanStr(s.id || s.skinId, 80),
+      skinId: cleanStr(s.skinId || s.id, 80),
       name: cleanStr(s.name, 64),
       fullName: cleanStr(s.fullName, 110),
       price: Math.max(0, Math.min(MAX_SINGLE_SKIN_PRICE, +(Number(s.price) || 0).toFixed(2)))
     }));
+  const charmRaw = it.charm && typeof it.charm === 'object' ? it.charm : null;
+  const charm = charmRaw && (charmRaw.name || charmRaw.fullName) ? {
+    id: cleanStr(charmRaw.id || charmRaw.skinId, 80),
+    skinId: cleanStr(charmRaw.skinId || charmRaw.id, 80),
+    name: cleanStr(charmRaw.name, 64),
+    fullName: cleanStr(charmRaw.fullName, 110),
+    rarity: cleanStr(charmRaw.rarity || 'purple', 16),
+    price: Math.max(0, Math.min(MAX_SINGLE_SKIN_PRICE, +(Number(charmRaw.price) || 0).toFixed(2))),
+    patternTemplate: charmRaw.patternTemplate ? Math.floor(Number(charmRaw.patternTemplate)) : undefined
+  } : null;
   const srcType = ['upgrade', 'market', 'case', 'battle'].includes(it.sourceType) ? it.sourceType : 'case';
   return {
     uid: cleanStr(it.uid, 48),
@@ -212,6 +223,7 @@ function sanitizeInvItem(it) {
     isSticker: Boolean(it.isSticker),
     isCharm: Boolean(it.isCharm),
     stickers,
+    charm,
     sourceType: srcType,
     caseName: cleanStr(it.caseName, 48) || 'Кейс',
     upgradeMult: it.upgradeMult ? cleanStr(it.upgradeMult, 12) : '',
