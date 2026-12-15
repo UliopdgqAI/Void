@@ -645,6 +645,7 @@ export default async function handler(req, res) {
           nickColor1: safeHex(body.nickColor1),
           nickColor2: safeHex(body.nickColor2),
           nickGradient: Boolean(body.nickGradient),
+          santaHat: Boolean(body.santaHat),
           wealth,
           text: rawText,
           image: chatImage || undefined,
@@ -763,6 +764,7 @@ export default async function handler(req, res) {
           nickColor1: (acc.profile && acc.profile.nickColor1) || '',
           nickColor2: (acc.profile && acc.profile.nickColor2) || '',
           nickGradient: Boolean(acc.profile && acc.profile.nickGradient),
+          santaHat: Boolean(acc.profile && acc.profile.santaHat),
           showcase: Array.isArray(acc.profile && acc.profile.showcase) ? acc.profile.showcase.slice(0, 3).map(sanitizeSkinItem).filter(Boolean) : [],
           balance: Math.round(Number(acc.balance) || 0),
           inventoryValue: Math.round(invVal),
@@ -787,6 +789,7 @@ export default async function handler(req, res) {
         if (acc.profile.nickColor1 !== undefined) profile.nickColor1 = acc.profile.nickColor1;
         if (acc.profile.nickColor2 !== undefined) profile.nickColor2 = acc.profile.nickColor2;
         if (acc.profile.nickGradient !== undefined) profile.nickGradient = Boolean(acc.profile.nickGradient);
+        if (acc.profile.santaHat !== undefined) profile.santaHat = Boolean(acc.profile.santaHat);
         if (acc.profile.nickname) profile.nickname = acc.profile.nickname;
         if (acc.profile.tag) profile.tag = acc.profile.tag;
         if (Array.isArray(acc.profile.showcase)) {
@@ -913,6 +916,7 @@ export default async function handler(req, res) {
             if (cosm.nickColor1 !== undefined && cosm.nickColor1) profile.nickColor1 = cosm.nickColor1;
             if (cosm.nickColor2 !== undefined && cosm.nickColor2) profile.nickColor2 = cosm.nickColor2;
             if (cosm.nickGradient !== undefined) profile.nickGradient = Boolean(cosm.nickGradient);
+            if (cosm.santaHat !== undefined) profile.santaHat = Boolean(cosm.santaHat);
           }
           parsedList.push({ id, profile });
         }
@@ -944,6 +948,7 @@ export default async function handler(req, res) {
           nickColor1: profile.nickColor1 || '',
           nickColor2: profile.nickColor2 || '',
           nickGradient: Boolean(profile.nickGradient),
+          santaHat: Boolean(profile.santaHat),
           balance: Math.round(Number(profile.balance) || 0),
           inventoryValue: Math.round(Number(profile.inventoryValue) || 0),
           totalWealth: scores.get(id) ?? Math.round((Number(profile.balance) || 0) + (Number(profile.inventoryValue) || 0)),
@@ -1017,6 +1022,7 @@ export default async function handler(req, res) {
         nickColor1: safeHex(body.nickColor1),
         nickColor2: safeHex(body.nickColor2),
         nickGradient: Boolean(body.nickGradient),
+        santaHat: Boolean(body.santaHat),
         balance,
         inventoryValue,
         totalWealth,
@@ -1062,7 +1068,8 @@ export default async function handler(req, res) {
         frame: record.frame,
         nickColor1: record.nickColor1,
         nickColor2: record.nickColor2,
-        nickGradient: record.nickGradient
+        nickGradient: record.nickGradient,
+        santaHat: record.santaHat
       };
       await Promise.all([
         redisCmd(['ZADD', ZSET_KEY, totalWealth, id]),

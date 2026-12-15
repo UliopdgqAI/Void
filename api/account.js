@@ -274,6 +274,7 @@ function sanitizeAccountPayload(body) {
       nickColor1: safeHex(profileIn.nickColor1),
       nickColor2: safeHex(profileIn.nickColor2),
       nickGradient: Boolean(profileIn.nickGradient),
+      santaHat: Boolean(profileIn.santaHat),
       showcase: Array.isArray(profileIn.showcase) ? profileIn.showcase.slice(0, 3).map(sanitizeInvItem).filter(Boolean) : [],
       joinedAt: Number(profileIn.joinedAt) || Date.now()
     },
