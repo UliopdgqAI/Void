@@ -30,8 +30,8 @@ const RL_CHAT_COOLDOWN = 'voidcase:rl:chatcd:';
 const TOKENS_HASH_KEY = 'voidcase:acctokens:hash:v2';
 const RL_LB_PREFIX = 'voidcase:rl:lb:';
 const RL_DROP_PREFIX = 'voidcase:rl:drop:';
-const MAX_SINGLE_SKIN_PRICE = 5000000000;
-const MAX_BALANCE = 100000000000;
+const MAX_SINGLE_SKIN_PRICE = 25000000000;
+const MAX_BALANCE = 250000000000;
 const BAN_IP_PREFIX = 'voidcase:ban:v5:ip:';
 const STRIKE_IP_PREFIX = 'voidcase:strikes:v5:ip:';
 const RL_IP10_PREFIX = 'voidcase:rl:ip10:';
@@ -404,7 +404,7 @@ export default async function handler(req, res) {
           if (!sellerId || !skin || !skin.fullName) {
             return res.status(400).json({ ok: false, error: 'Некорректные данные скина' });
           }
-          if (!Number.isFinite(price) || price < 10 || price > 500000000) {
+          if (!Number.isFinite(price) || price < 10 || price > 1000000000) {
             return res.status(400).json({ ok: false, error: 'Цена должна быть от 10 ₽ до 25 000 000 ₽' });
           }
 
@@ -428,7 +428,7 @@ export default async function handler(req, res) {
                 id: cleanStr(s.id || s.skinId, 80),
                 name: cleanStr(s.name, 64),
                 fullName: cleanStr(s.fullName, 110),
-                price: Math.max(0, Math.min(500000000, Number(s.price) || 0))
+                price: Math.max(0, Math.min(1000000000, Number(s.price) || 0))
               }))
             : [];
 
@@ -446,7 +446,7 @@ export default async function handler(req, res) {
               name: cleanStr(skin.name, 56),
               fullName: cleanStr(skin.fullName, 96),
               rarity: ['blue', 'purple', 'pink', 'red', 'gold'].includes(skin.rarity) ? skin.rarity : 'blue',
-              price: Math.max(1, Math.min(500000000, Number(skin.price) || 10)),
+              price: Math.max(1, Math.min(1000000000, Number(skin.price) || 10)),
               wearCode: cleanStr(skin.wearCode, 6) || 'FT',
               wearName: cleanStr(skin.wearName, 24) || 'Field-Tested',
               floatVal: Math.max(0, Math.min(1, Number(skin.floatVal) || 0.15)),
@@ -976,8 +976,8 @@ export default async function handler(req, res) {
       const opened = Math.max(0, Math.min(1000000, Math.floor(Number(body.opened) || 0)));
       const upgradesTotal = Math.max(0, Math.min(1000000, Math.floor(Number(body.upgradesTotal) || 0)));
       const upgradesWon = Math.max(0, Math.min(1000000, Math.floor(Number(body.upgradesWon) || 0)));
-      const spent = Math.max(0, Math.min(50000000000, Math.round(Number(body.spent) || 0)));
-      const won = Math.max(0, Math.min(50000000000, Math.round(Number(body.won) || 0)));
+      const spent = Math.max(0, Math.min(250000000000, Math.round(Number(body.spent) || 0)));
+      const won = Math.max(0, Math.min(250000000000, Math.round(Number(body.won) || 0)));
       const joinedAt = Number(body.joinedAt) || Date.now();
       const avatar = await offloadMediaIfLarge(safeAvatar(body.avatar), 'ava_m');
       const bannerVal = await offloadMediaIfLarge(safeBanner(body.banner), 'ban_m');
@@ -1038,12 +1038,12 @@ export default async function handler(req, res) {
             return res.status(200).json({ configured: true, stale: true, rank: staleRank !== null && staleRank !== undefined ? Number(staleRank) + 1 : null });
           }
           // Allow legitimate jumps from Case Battles, 5M Mystery Case (up to 150M drops), Market sales, Promos & Admin grants
-          const maxGain = 500000000 + Math.max(1, openedDelta) * 200000000 + upgDelta * 200000000;
+          const maxGain = 1000000000 + Math.max(1, openedDelta) * 200000000 + upgDelta * 200000000;
           if (wealthDelta > maxGain) {
             return res.status(403).json({ configured: true, cheatDetected: true, error: 'Античит: аномальный прирост капитала' });
           }
         } catch {}
-      } else if (opened === 0 && upgradesTotal === 0 && totalWealth > 500000000) {
+      } else if (opened === 0 && upgradesTotal === 0 && totalWealth > 1000000000) {
         return res.status(403).json({ configured: true, cheatDetected: true, error: 'Античит: фейковый стартовый баланс' });
       }
 

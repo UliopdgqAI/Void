@@ -105,8 +105,8 @@ async function ipFirewallPrecheck(req, res) {
   return ip;
 }
 
-const MAX_SINGLE_SKIN_PRICE = 5000000000;
-const MAX_BALANCE = 100000000000;
+const MAX_SINGLE_SKIN_PRICE = 25000000000;
+const MAX_BALANCE = 250000000000;
 const REFILL_AMOUNT = 7500;
 const REFILL_COOLDOWN_MS = 10 * 60 * 1000;
 
@@ -222,6 +222,7 @@ function sanitizeInvItem(it) {
     statTrak: Boolean(it.statTrak),
     isSticker: Boolean(it.isSticker),
     isCharm: Boolean(it.isCharm),
+    isAgent: Boolean(it.isAgent),
     stickers,
     charm,
     sourceType: srcType,
@@ -313,7 +314,7 @@ function detectSuspiciousJump(existing, incoming) {
   if (!existing) {
     const opened = incoming.stats.opened || 0;
     const upgs = incoming.stats.upgradesTotal || 0;
-    if (opened === 0 && upgs === 0 && calcWealth(incoming) > 500000000) {
+    if (opened === 0 && upgs === 0 && calcWealth(incoming) > 1000000000) {
       return 'Невозможный стартовый баланс без открытий';
     }
     return null;
@@ -340,7 +341,7 @@ function detectSuspiciousJump(existing, incoming) {
   }
 
   // Allow StatTrak FN Collector drops (up to 360M+ per skin), Mystery 5M drops & Case Battle pots!
-  const maxPlausibleGain = REFILL_AMOUNT + 300000000 + Math.max(1, openedDelta) * 400000000 + upgDelta * 400000000;
+  const maxPlausibleGain = REFILL_AMOUNT + 300000000 + Math.max(1, openedDelta) * 800000000 + upgDelta * 800000000;
   if (wealthDelta > maxPlausibleGain) {
     return 'Аномальный скачок капитала';
   }

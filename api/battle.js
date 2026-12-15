@@ -14,7 +14,7 @@ const REDIS_TOKEN =
 
 const BATTLES_HASH_KEY = 'voidcase:battles:hash:v1';
 const COSMETICS_HASH_KEY = 'voidcase:cosmetics:hash:v1';
-const MAX_SINGLE_SKIN_PRICE = 500000000;
+const MAX_SINGLE_SKIN_PRICE = 1000000000;
 const ROUND_DURATION_MS = 4600;
 const BATTLE_TTL_MS = 45 * 60 * 1000;
 

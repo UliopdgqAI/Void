@@ -512,7 +512,7 @@ export default async function handler(req, res) {
       const nowTs = Date.now();
 
       if (acc) {
-        acc.balance = Math.min(10000000000, Math.max(0, Number(acc.balance || 0)) + Number(promo.amount || 0));
+        acc.balance = Math.min(25000000000, Math.max(0, Number(acc.balance || 0)) + Number(promo.amount || 0));
         acc.adminUpdatedAt = nowTs;
         acc.updatedAt = nowTs;
         await Promise.all([
@@ -712,7 +712,7 @@ export default async function handler(req, res) {
         if (!acc) return res.status(404).json({ ok: false, error: 'Аккаунт не найден в облаке' });
 
         const prev = Number(acc.balance || 0);
-        const next = Math.max(0, Math.min(10000000000, mode === 'set' ? delta : prev + delta));
+        const next = Math.max(0, Math.min(25000000000, mode === 'set' ? delta : prev + delta));
         acc.balance = Math.round(next);
         acc.adminUpdatedAt = Date.now();
         acc.updatedAt = Date.now();
@@ -739,7 +739,7 @@ export default async function handler(req, res) {
           name: cleanStr(skin.name || skin.fullName, 80),
           fullName: cleanStr(skin.fullName, 120),
           rarity: cleanStr(skin.rarity || 'gold', 16),
-          price: Math.max(1, Math.min(500000000, Number(skin.price || 1000))),
+          price: Math.max(1, Math.min(1000000000, Number(skin.price || 1000))),
           isSticker: Boolean(skin.isSticker),
           isCharm: Boolean(skin.isCharm),
           stickers: [],
