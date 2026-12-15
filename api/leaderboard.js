@@ -19,7 +19,9 @@ const FX_CACHE_KEY = 'voidcase:fxrates:v1';
 const RL_MEDIA_PREFIX = 'voidcase:rl:media:';
 const HASH_KEY = 'voidcase:profiles:hash:v6';
 const DROPS_KEY = 'voidcase:livedrops:list:v6';
-const CHAT_KEY = 'voidcase:chat:list:v1';
+const CHAT_DEPLOY_ID = String(process.env.VERCEL_DEPLOYMENT_ID || process.env.VERCEL_GIT_COMMIT_SHA || 'local').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 20) || 'local';
+const CHAT_KEY = `voidcase:chat:list:v2:${CHAT_DEPLOY_ID}`;
+const CHAT_MAX_MESSAGES = 25;
 const CHAT_TYPING_KEY = 'voidcase:chat:typing:v1';
 const ONLINE_ZSET_KEY = 'voidcase:online:zset:v1';
 const MARKET_HASH_KEY = 'voidcase:market:hash:v1';
@@ -548,54 +550,29 @@ export default async function handler(req, res) {
     // === LIVE PLAYER CHAT ENDPOINT (?type=chat) ===
     if (reqType === 'chat') {
       if (req.method === 'GET') {
-        let rawList = null;
-        try {
-          rawList = await redisCmd(['LRANGE', CHAT_KEY, 0, 24]);
-        } catch {
-          // Fallback if legacy oversized base64 GIFs blew Upstash's response limit: fetch smaller window & trim
-          try {
-            rawList = await redisCmd(['LRANGE', CHAT_KEY, 0, 12]);
-          } catch {
-            rawList = await redisCmd(['LRANGE', CHAT_KEY, 0, 4]).catch(() => []);
-            await redisCmd(['LTRIM', CHAT_KEY, 0, 12]).catch(() => {});
-          }
-        }
-        const rawParsed = [];
-        if (Array.isArray(rawList)) {
-          for (let idx = 0; idx < rawList.length; idx++) {
-            const item = rawList[idx];
+        res.setHeader('Cache-Control', 'no-store');
+        const [rawListRes, tRawRes] = await Promise.all([
+          redisCmd(['LRANGE', CHAT_KEY, 0, CHAT_MAX_MESSAGES - 1]).catch(() => []),
+          redisCmd(['GET', CHAT_TYPING_KEY]).catch(() => null)
+        ]);
+        const messages = [];
+        if (Array.isArray(rawListRes)) {
+          for (let idx = rawListRes.length - 1; idx >= 0; idx--) {
+            const item = rawListRes[idx];
             try {
-              const parsed = typeof item === 'string' ? JSON.parse(item) : item;
-              if (parsed && (parsed.text || parsed.image)) rawParsed.push({ idx, msg: parsed });
+              const m = typeof item === 'string' ? JSON.parse(item) : item;
+              if (m && (m.text || m.image)) messages.push(m);
             } catch {}
           }
         }
-        // Offload any oversized legacy base64 avatars/photos AND persist slimmed versions back to Redis!
-        const messages = await Promise.all(rawParsed.map(async ({ idx, msg: m }) => {
-          let dirty = false;
-          if (m.avatar && m.avatar.length > 12000 && m.avatar.startsWith('data:image/')) {
-            m.avatar = await offloadMediaIfLarge(m.avatar, 'ava_m');
-            dirty = true;
-          }
-          if (m.image && m.image.length > 12000 && m.image.startsWith('data:image/')) {
-            m.image = await offloadMediaIfLarge(m.image, 'cht_m');
-            dirty = true;
-          }
-          if (dirty) {
-            redisCmd(['LSET', CHAT_KEY, String(idx), JSON.stringify(m)]).catch(() => {});
-          }
-          return m;
-        }));
-        messages.reverse();
         let typing = null;
         try {
-          const tRaw = await redisCmd(['GET', CHAT_TYPING_KEY]);
-          if (tRaw) {
-            const tp = JSON.parse(tRaw);
+          if (tRawRes) {
+            const tp = JSON.parse(tRawRes);
             if (tp && tp.nickname && (Date.now() - (Number(tp.ts) || 0)) < 7000) typing = tp;
           }
         } catch {}
-        return res.status(200).json({ configured: true, messages, typing });
+        return res.status(200).json({ configured: true, deployId: CHAT_DEPLOY_ID, messages, typing });
       }
 
       if (req.method === 'POST') {
@@ -656,7 +633,10 @@ export default async function handler(req, res) {
         };
 
         await redisCmd(['LPUSH', CHAT_KEY, JSON.stringify(msg)]);
-        await redisCmd(['LTRIM', CHAT_KEY, 0, 59]);
+        await Promise.all([
+          redisCmd(['LTRIM', CHAT_KEY, 0, CHAT_MAX_MESSAGES - 1]),
+          redisCmd(['EXPIRE', CHAT_KEY, 259200])
+        ]);
         return res.status(200).json({ configured: true, message: msg });
       }
 
