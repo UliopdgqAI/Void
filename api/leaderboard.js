@@ -245,9 +245,28 @@ function safeHex(v) {
   return /^#[0-9a-fA-F]{6}$/.test(s) ? s.toLowerCase() : '';
 }
 
+
+function isAllowedOrigin(req) {
+  const origin = String(req.headers.origin || '').trim();
+  if (!origin) return true; // Same-origin navigations / non-CORS tools
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').toLowerCase();
+  try {
+    const u = new URL(origin);
+    const oHost = u.host.toLowerCase();
+    if (!host || oHost === host) return true;
+    if (oHost.startsWith('localhost:') || oHost.startsWith('127.0.0.1:')) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store, max-age=0');
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  const reqOrigin = req.headers.origin;
+  if (reqOrigin && isAllowedOrigin(req)) res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+  res.setHeader('Vary', 'Origin');
+  if (req.method === 'POST' && !isAllowedOrigin(req)) return res.status(403).json({ configured: true, error: 'Forbidden origin' });
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Auth-Token');
 

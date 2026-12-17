@@ -210,6 +210,22 @@ function resolveBattleServer(battle) {
   return battle;
 }
 
+
+function isAllowedOrigin(req) {
+  const origin = String(req.headers.origin || '').trim();
+  if (!origin) return true; // Same-origin navigations / non-CORS tools
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').toLowerCase();
+  try {
+    const u = new URL(origin);
+    const oHost = u.host.toLowerCase();
+    if (!host || oHost === host) return true;
+    if (oHost.startsWith('localhost:') || oHost.startsWith('127.0.0.1:')) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   if (req.method === 'OPTIONS') return res.status(200).end();
@@ -295,6 +311,16 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
+      if (!isAllowedOrigin(req)) {
+        return res.status(403).json({ ok: false, error: 'Forbidden origin' });
+      }
+      const bIp = String(req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown').split(',')[0].trim().slice(0, 64);
+      const bRlKey = `voidcase:rl:battle:${bIp}`;
+      const bHits = await redisCmd(['INCR', bRlKey]).catch(() => 1);
+      if (Number(bHits) === 1) await redisCmd(['EXPIRE', bRlKey, '60']).catch(() => {});
+      if (Number(bHits) > 35) {
+        return res.status(429).json({ ok: false, error: 'Слишком много запросов в баттлах, подожди немного' });
+      }
       const body = typeof req.body === 'string' ? parseJson(req.body) : (req.body || {});
       const action = cleanStr(body.action, 32);
 

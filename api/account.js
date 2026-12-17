@@ -241,7 +241,14 @@ function sanitizeAccountPayload(body) {
   const statsIn = body.stats && typeof body.stats === 'object' ? body.stats : {};
   const byRarIn = statsIn.byRarity && typeof statsIn.byRarity === 'object' ? statsIn.byRarity : {};
 
-  const invAll = Array.isArray(body.inventory) ? body.inventory.map(sanitizeInvItem).filter(Boolean) : [];
+  const rawInvArr = Array.isArray(body.inventory) ? body.inventory.map(sanitizeInvItem).filter(Boolean) : [];
+  const seenInvUids = new Set();
+  const invAll = [];
+  for (const it of rawInvArr) {
+    if (!it.uid || seenInvUids.has(it.uid)) continue;
+    seenInvUids.add(it.uid);
+    invAll.push(it);
+  }
   let inventory = invAll;
   if (invAll.length > 650) {
     // Keep top 200 most expensive skins guaranteed + newest remaining up to 650
@@ -372,9 +379,27 @@ async function checkRateLimit(playerId) {
   }
 }
 
+
+function isAllowedOrigin(req) {
+  const origin = String(req.headers.origin || '').trim();
+  if (!origin) return true; // Same-origin navigations / non-CORS tools
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').toLowerCase();
+  try {
+    const u = new URL(origin);
+    const oHost = u.host.toLowerCase();
+    if (!host || oHost === host) return true;
+    if (oHost.startsWith('localhost:') || oHost.startsWith('127.0.0.1:')) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store, max-age=0');
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  const reqOrigin = req.headers.origin;
+  if (reqOrigin && isAllowedOrigin(req)) res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+  res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Auth-Token');
 
@@ -394,6 +419,12 @@ export default async function handler(req, res) {
       const isCodeRestore = Boolean(!playerId && code);
 
       if (isCodeRestore) {
+        const codeRlKey = `voidcase:rl:code:${clientIp}`;
+        const codeHits = await redisCmd(['INCR', codeRlKey]).catch(() => 1);
+        if (Number(codeHits) === 1) await redisCmd(['EXPIRE', codeRlKey, '300']).catch(() => {});
+        if (Number(codeHits) > 12) {
+          return res.status(429).json({ ok: false, configured: true, error: 'Слишком много попыток ввода кода, подожди пару минут' });
+        }
         const mappedId = await redisCmd(['HGET', SYNCCODES_HASH_KEY, code]);
         if (!mappedId) {
           // non-blocking typo
@@ -443,6 +474,9 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'POST') {
+      if (!isAllowedOrigin(req)) {
+        return res.status(403).json({ ok: false, configured: true, error: 'Forbidden origin' });
+      }
       const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
       const incoming = sanitizeAccountPayload(body);
 
